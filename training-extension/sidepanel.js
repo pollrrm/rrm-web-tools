@@ -38,6 +38,11 @@ function buildPageContent(title, ytLink) {
     .replace('{YT_ID}', ytId);
 }
 
+// RRM's site was rebuilt: Trainings are the `rrm_training` custom post type.
+// The niche is an Industries term (rrm_industry taxonomy, flat Funeral /
+// Cemetery checkboxes), the YouTube link goes in the "Training recording" box,
+// and the download page + request form come from the post template — so RRM
+// niches have `rrmTraining: true`: no popup button, no companion page.
 const NICHES = {
   'rrm-cemetery': {
     label: 'RRM Cemetery', chip: 'Cemetery',
@@ -45,9 +50,8 @@ const NICHES = {
     host: 'ringringmarketing.com',
     hostRe: /(^|\.)ringringmarketing\.com$/i,
     pathRe: /\/wp-admin\/post(-new)?\.php/,
-    categories: ['Cemetery', 'Trainings'],
-    primaryCategory: 'Cemetery',
-    popmakeId: '5818',
+    rrmTraining: true,
+    industry: 'Cemetery',
     // Names that may appear as the section header in the email
     aliases: ['cemetery', 'rrm cemetery', 'cemeteries']
   },
@@ -57,9 +61,8 @@ const NICHES = {
     host: 'ringringmarketing.com',
     hostRe: /(^|\.)ringringmarketing\.com$/i,
     pathRe: /\/wp-admin\/post(-new)?\.php/,
-    categories: ['Funeral', 'Trainings'],
-    primaryCategory: 'Funeral',
-    popmakeId: '2330',
+    rrmTraining: true,
+    industry: 'Funeral',
     aliases: ['funeral', 'rrm funeral', 'funeral homes']
   },
   'rrmathome': {
@@ -150,7 +153,7 @@ async function refreshTabStatus() {
     tabStatus.className = 'status-line ok';
     scopeEl.textContent = matched.niche.chip;
   } else {
-    tabStatus.textContent = 'Open a New Post page on a supported RRM site to enable Fill.';
+    tabStatus.textContent = 'Open a New Post page on a supported RRM site (on ringringmarketing.com: Trainings → Add Training) to enable Fill.';
     tabStatus.className = 'status-line warn';
     scopeEl.textContent = '—';
   }
@@ -169,7 +172,7 @@ function refreshFillButtons() {
     const enabled = !!canFillFor[nicheKey];
     btn.disabled = !enabled;
     const niche = NICHES[nicheKey];
-    btn.title = enabled ? '' : `Open a New Post page on ${niche.host} first`;
+    btn.title = enabled ? '' : `Open ${niche.rrmTraining ? 'Trainings → Add Training' : 'a New Post page'} on ${niche.host} first`;
   });
 }
 
@@ -513,6 +516,59 @@ function renderContent(shortDesc, blocks, ctaText, popmakeId) {
   return out;
 }
 
+// RRM Trainings body (rrm_training post type). Matches the published RRM
+// trainings: explicit <p> per line (bold lead line in its own <p>), bullets as
+// <ul>, and NO button — the post template shows the request form beside it.
+// Explicit tags keep the layout whether or not the editor auto-adds paragraphs.
+function renderContentRrm(shortDesc, blocks) {
+  const parts = [];
+  if (shortDesc) parts.push(`<p><strong>${escapeHtmlForTag(shortDesc)}</strong></p>`);
+  for (const b of blocks) {
+    if (b.type === 'p') {
+      for (const line of b.items) parts.push(`<p>${escapeHtmlForTag(line)}</p>`);
+    } else if (b.type === 'ul') {
+      const lis = b.items.map(it => `\t<li>${escapeHtmlForTag(it)}</li>`).join('\n');
+      parts.push(`<ul>\n${lis}\n</ul>`);
+    }
+  }
+  return parts.join('\n');
+}
+
+// Post content for a niche — RRM Trainings format or the classic format with
+// the popmake button (rrmathome / SCMM / Hospice).
+function buildPostContent(training, niche) {
+  return niche.rrmTraining
+    ? renderContentRrm(training.shortDesc, training.blocks)
+    : renderContent(training.shortDesc, training.blocks, training.cta, niche.popmakeId);
+}
+
+// The RRM "Training recording" box stores the full watch URL (as on the
+// published trainings); emails often send the short youtu.be form.
+function youTubeWatchUrl(link) {
+  const id = extractYouTubeId(link);
+  return id ? `https://www.youtube.com/watch?v=${id}` : (link || '');
+}
+
+// WordPress-style slug (close to sanitize_title): lowercase, apostrophes
+// dropped, everything else non-alphanumeric → single hyphens.
+function slugify(s) {
+  return String(s || '')
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/['’‘]/g, '')
+    .replace(/&/g, ' ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Picture file name: title slug + "-training-thumb" (per user) so training
+// pictures are easy to tell apart in the Media Library. Capped so the stored
+// URL stays well under WordPress's 255-char guid limit.
+function pictureBaseName(title) {
+  const base = (slugify(title) || 'training').slice(0, 90).replace(/-+$/, '');
+  return `${base}-training-thumb`;
+}
+
 function escapeHtmlForTag(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -613,9 +669,19 @@ function renderCards() {
   for (const t of parsedTrainings) {
     const niche = NICHES[t.nicheKey];
     const pubDate = parsePublishDate(t.dateStr);
-    const html = renderContent(t.shortDesc, t.blocks, t.cta, niche.popmakeId);
-    const catLabel = niche.categories.join(' → ') +
-      (niche.primaryCategory ? ` (Primary: ${niche.primaryCategory})` : '');
+    const html = buildPostContent(t, niche);
+    const rrm = !!niche.rrmTraining;
+
+    // RRM Trainings: niche = Industries term, YouTube = "Training recording"
+    // box (full watch URL), no button / popmake, no companion page.
+    const nicheRows = rrm
+      ? `${fieldRow('YT Link (Training recording)', escapeHtml(t.ytLink ? youTubeWatchUrl(t.ytLink) : '—'), t.ytLink ? youTubeWatchUrl(t.ytLink) : '')}
+         ${fieldRow('Industry', escapeHtml(niche.industry))}`
+      : `${fieldRow('CTA Button', escapeHtml(t.cta || '—'), t.cta || '')}
+         ${fieldRow('YT Link',    escapeHtml(t.ytLink || '—'), t.ytLink || '')}
+         ${fieldRow('Category',   escapeHtml(niche.categories.join(' → ') +
+            (niche.primaryCategory ? ` (Primary: ${niche.primaryCategory})` : '')))}
+         ${fieldRow('Popmake',    escapeHtml(`popmake-${niche.popmakeId}`))}`;
 
     const div = document.createElement('div');
     div.className = 'card';
@@ -625,23 +691,319 @@ function renderCards() {
 
       ${fieldRow('Title',            escapeHtml(t.title),          t.title)}
       ${fieldRow('Short Description',escapeHtml(t.shortDesc || '—'),t.shortDesc || '')}
-      ${fieldRow('CTA Button',       escapeHtml(t.cta || '—'),     t.cta || '')}
       ${fieldRow('Date',             escapeHtml(t.dateStr || '—'), t.dateStr || '')}
-      ${fieldRow('YT Link',          escapeHtml(t.ytLink || '—'),  t.ytLink || '')}
-      ${fieldRow('Category',         escapeHtml(catLabel))}
-      ${fieldRow('Popmake',          escapeHtml(`popmake-${niche.popmakeId}`))}
+      ${nicheRows}
 
       ${html ? contentPreview('Post Content (HTML)', html) : ''}
-      ${contentPreview('Page Content (WPBakery shortcode)', buildPageContent(t.title, t.ytLink))}
+      ${rrm ? '' : contentPreview('Page Content (WPBakery shortcode)', buildPageContent(t.title, t.ytLink))}
 
-      <button class="fill-btn fill-post-btn" data-niche="${t.nicheKey}" data-mode="post" ${canFillFor[t.nicheKey] ? '' : `disabled title="Open a New Post on ${niche.host} first"`}>Fill This Post</button>
-      <button class="fill-btn fill-page-btn" data-niche="${t.nicheKey}" data-mode="page" ${canFillFor[t.nicheKey] ? '' : `disabled title="Open a New Page on ${niche.host} first"`}>Fill This Page</button>
+      ${pictureZoneHtml()}
+
+      <button class="fill-btn fill-post-btn" data-niche="${t.nicheKey}" data-mode="post" ${canFillFor[t.nicheKey] ? '' : `disabled title="Open ${rrm ? 'Trainings → Add Training' : 'a New Post'} on ${niche.host} first"`}>Fill This Post</button>
+      ${rrm ? '' : `<button class="fill-btn fill-page-btn" data-niche="${t.nicheKey}" data-mode="page" ${canFillFor[t.nicheKey] ? '' : `disabled title="Open a New Page on ${niche.host} first"`}>Fill This Page</button>`}
     `;
     div.querySelectorAll('.fill-btn').forEach(btn => {
       btn.addEventListener('click', (e) => fillActiveTab(t, e.target));
     });
     attachCopyHandlers(div);
+    attachPictureZone(div, t);
     results.appendChild(div);
+  }
+}
+
+// ============================================================================
+// Picture — paste (Ctrl+V) or drop an image on the card; Fill This Post then
+// uploads it to the Media Library and sets it as the post's Picture /
+// featured image. Upload runs in the WP tab's MAIN world with WordPress's own
+// upload nonce (same proven mechanism as the Video Posting Helper).
+// ============================================================================
+const PIC_MAX_WIDTH = 1600;     // px — matches the Blog helper's optimizer
+const PIC_MAX_BYTES = 900 * 1024; // stays under the host's ~1 MB upload cap
+
+function pictureZoneHtml() {
+  return `
+    <div class="pic-zone" tabindex="0" role="button" aria-label="Paste or drop the training picture">
+      <div class="pic-hint">🖼 <strong>Picture:</strong> click here, then <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste it (or drop an image file)</div>
+      <div class="pic-preview" hidden>
+        <img alt="">
+        <div class="pic-info"></div>
+        <button class="pic-remove" type="button">Remove</button>
+      </div>
+      <div class="pic-status"></div>
+    </div>`;
+}
+
+function attachPictureZone(card, training) {
+  const zone    = card.querySelector('.pic-zone');
+  const hint    = zone.querySelector('.pic-hint');
+  const preview = zone.querySelector('.pic-preview');
+  const img     = preview.querySelector('img');
+  const info    = preview.querySelector('.pic-info');
+  const status  = zone.querySelector('.pic-status');
+
+  const show = () => {
+    const p = training.picture;
+    if (!p) {
+      preview.hidden = true; hint.hidden = false; img.removeAttribute('src');
+      return;
+    }
+    img.src = p.dataUrl;
+    info.textContent = `${p.filename} · ${p.width}×${p.height} · ${Math.round(p.bytes / 1024)} KB` +
+      (p.note ? ` (${p.note})` : '');
+    preview.hidden = false; hint.hidden = true;
+  };
+
+  const take = async (file) => {
+    if (!file || !/^image\//.test(file.type)) {
+      status.textContent = 'That isn\'t an image — copy the picture itself (right-click → Copy image).';
+      status.className = 'pic-status warn';
+      return;
+    }
+    status.textContent = 'Preparing picture…';
+    status.className = 'pic-status';
+    try {
+      training.picture = await preparePicture(file, pictureBaseName(training.title));
+      status.textContent = '';
+      show();
+    } catch (e) {
+      console.warn('[RRM Training Helper] Picture prepare failed:', e);
+      status.textContent = 'Could not read that image — try copying it again.';
+      status.className = 'pic-status warn';
+    }
+  };
+
+  zone.addEventListener('click', (e) => {
+    if (!e.target.closest('.pic-remove')) zone.focus();
+  });
+  zone.addEventListener('paste', (e) => zone.handlePaste(e));
+  zone.handlePaste = (e) => {
+    const items = e.clipboardData ? [...e.clipboardData.items] : [];
+    const item = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
+    e.preventDefault();
+    if (item) take(item.getAsFile());
+    else {
+      status.textContent = 'No picture on the clipboard — in Outlook, right-click the image → Copy image, then paste here.';
+      status.className = 'pic-status warn';
+    }
+  };
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    zone.classList.remove('drag');
+    const file = e.dataTransfer && [...e.dataTransfer.files].find(f => /^image\//.test(f.type));
+    take(file);
+  });
+  preview.querySelector('.pic-remove').addEventListener('click', () => {
+    training.picture = null;
+    status.textContent = '';
+    show();
+  });
+  show();
+}
+
+// Fallback: if Chrome delivers Ctrl+V to the document instead of the focused
+// (non-editable) picture box, route it to that box.
+document.addEventListener('paste', (e) => {
+  const zone = document.activeElement && document.activeElement.closest &&
+               document.activeElement.closest('.pic-zone');
+  if (zone && !zone.contains(e.target) && zone.handlePaste) zone.handlePaste(e);
+});
+
+// Makes the pasted image web-ready: ≤1600px wide and ≤~900 KB. A JPEG/WebP
+// that already fits is kept byte-for-byte; anything else (Outlook copies come
+// over as big PNGs) is re-encoded as JPEG on a white background, stepping the
+// quality down until it fits. Returns { dataUrl, filename, width, height, bytes, note }.
+async function preparePicture(file, baseName) {
+  const bmp = await createImageBitmap(file);
+  const srcW = bmp.width, srcH = bmp.height;
+  const keepOriginal = /^image\/(jpeg|webp)$/.test(file.type) &&
+    srcW <= PIC_MAX_WIDTH && file.size <= PIC_MAX_BYTES;
+
+  let blob, ext, w = srcW, h = srcH, note = '';
+  if (keepOriginal) {
+    blob = file;
+    ext = file.type === 'image/webp' ? 'webp' : 'jpg';
+  } else {
+    if (srcW > PIC_MAX_WIDTH) {
+      w = PIC_MAX_WIDTH;
+      h = Math.round(srcH * (PIC_MAX_WIDTH / srcW));
+    }
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    for (let q = 0.85; ; q = Math.round((q - 0.05) * 100) / 100) {
+      blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: q });
+      if (blob.size <= PIC_MAX_BYTES || q <= 0.5) break;
+    }
+    ext = 'jpg';
+    note = `optimized from ${srcW}×${srcH}, ${Math.round(file.size / 1024)} KB`;
+  }
+  if (bmp.close) bmp.close();
+
+  const dataUrl = await new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+  return { dataUrl, filename: `${baseName}.${ext}`, width: w, height: h, bytes: blob.size, note };
+}
+
+// Uploads the prepared picture and sets it as the post's featured image.
+// Duplicate safeguards (same as the Video helper):
+//   1. Post already has a Picture → leave it alone (second Fill, or set by hand).
+//   2. Remember the attachment ID per site + file; filling the same picture
+//      again (e.g. after reloading the page) reuses that upload — after
+//      confirming it still exists — instead of adding another copy.
+// Returns { status: 'done'|'skipped'|'failed', detail }.
+async function setFeaturedPicture(tab, picture) {
+  const run = async (func, args) => {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id }, world: 'MAIN', func, args
+    });
+    return frame && frame.result;
+  };
+  try {
+    const host = new URL(tab.url).hostname.replace(/^www\./, '');
+    const key = `rrm_tr_pic:${host}:${picture.filename}:${picture.bytes}`;
+    const stored = (await chrome.storage.local.get(key))[key];
+    const reuseId = stored && stored.id ? stored.id : null;
+
+    const probe = await run(rrmTrFeaturedProbe, [reuseId]);
+    if (!probe || !probe.ok) {
+      return { status: 'failed', detail: (probe && probe.error) || 'could not read the editor' };
+    }
+    if (probe.alreadySet) {
+      return { status: 'skipped', detail: 'post already has a picture — left as is' };
+    }
+    if (reuseId && probe.reuseValid) {
+      const r = await run(rrmTrSetFeatured, [reuseId]);
+      if (r && r.ok) return { status: 'done', detail: `reused existing upload #${reuseId}` };
+    }
+
+    const up = await run(rrmTrUploadAndSetFeatured, [picture.dataUrl, picture.filename]);
+    if (!up || !up.ok) {
+      return { status: 'failed', detail: (up && up.error) || 'upload failed' };
+    }
+    await chrome.storage.local.set({ [key]: { id: up.id, ts: Date.now() } });
+    return up.featuredSet
+      ? { status: 'done', detail: `uploaded #${up.id}` }
+      : { status: 'failed', detail: `uploaded #${up.id} — set it as the Picture by hand` };
+  } catch (e) {
+    console.warn('[RRM Training Helper] Picture upload failed:', e);
+    return { status: 'failed', detail: 'error — set the picture by hand' };
+  }
+}
+
+// The three functions below run in the WP tab's MAIN world. They are
+// serialized by chrome.scripting, so each must be fully self-contained.
+
+async function rrmTrFeaturedProbe(reuseId) {
+  try {
+    const tid = document.getElementById('_thumbnail_id');
+    const current = tid ? parseInt(tid.value, 10) : NaN;
+    const alreadySet = Number.isFinite(current) && current > 0;
+    let reuseValid = false;
+    if (reuseId && !alreadySet && window.wp && wp.media && wp.media.attachment) {
+      reuseValid = await new Promise((resolve) => {
+        const t = setTimeout(() => resolve(false), 6000);
+        try {
+          wp.media.attachment(reuseId).fetch()
+            .done(() => { clearTimeout(t); resolve(true); })
+            .fail(() => { clearTimeout(t); resolve(false); });
+        } catch (e) { clearTimeout(t); resolve(false); }
+      });
+    }
+    return { ok: true, alreadySet, reuseValid };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+async function rrmTrSetFeatured(id) {
+  try {
+    if (window.wp && wp.media && wp.media.featuredImage &&
+        typeof wp.media.featuredImage.set === 'function') {
+      wp.media.featuredImage.set(id);
+      return { ok: true };
+    }
+    const tid = document.getElementById('_thumbnail_id');
+    if (tid) { tid.value = String(id); return { ok: true }; }
+    return { ok: false };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+async function rrmTrUploadAndSetFeatured(dataUrl, filename) {
+  try {
+    const s = window._wpPluploadSettings;
+    if (!s || !s.defaults || !s.defaults.multipart_params) {
+      return { ok: false, error: 'WP media uploader not ready on this page' };
+    }
+    const uploadUrl = s.defaults.url || window.ajaxurl;
+    const params = Object.assign({}, s.defaults.multipart_params);
+    if (!params.action) params.action = 'upload-attachment';
+
+    const blob = await (await fetch(dataUrl)).blob();
+    const doUpload = () => {
+      const fd = new FormData();
+      for (const k in params) fd.append(k, params[k]);
+      fd.append('name', filename);
+      fd.append('async-upload', blob, filename);
+      return fetch(uploadUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
+    };
+
+    // Retry on rate-limit / temporary-unavailable (Wordfence, host WAF).
+    // Honor Retry-After when present, else back off 3s, 6s, 9s.
+    let resp;
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      resp = await doUpload();
+      if (resp.status !== 429 && resp.status !== 503) break;
+      if (attempt === maxAttempts) break;
+      let waitMs = 3000 * attempt;
+      const ra = resp.headers.get('retry-after');
+      if (ra) {
+        const raSec = parseInt(ra, 10);
+        if (Number.isFinite(raSec)) waitMs = Math.min(Math.max(raSec, 1) * 1000, 20000);
+      }
+      await new Promise(r => setTimeout(r, waitMs));
+    }
+
+    const text = await resp.text();
+    let json;
+    try { json = JSON.parse(text); }
+    catch (e) {
+      if (resp.status === 429 || resp.status === 503) {
+        return { ok: false, error: `server rate-limited the upload (HTTP ${resp.status}) — wait a minute, then click Fill again` };
+      }
+      if (resp.status === 413) {
+        return { ok: false, error: 'picture too large for the server (HTTP 413)' };
+      }
+      return { ok: false, error: `upload returned HTTP ${resp.status} — still logged in?` };
+    }
+    if (!json || !json.success || !json.data || !json.data.id) {
+      const d = json && json.data;
+      return { ok: false, error: `upload rejected: ${(d && (d.message || JSON.stringify(d))) || 'unknown error'}` };
+    }
+    const id = json.data.id;
+
+    let featuredSet = false;
+    if (window.wp && wp.media && wp.media.featuredImage &&
+        typeof wp.media.featuredImage.set === 'function') {
+      try { wp.media.featuredImage.set(id); featuredSet = true; } catch (e) {}
+    }
+    if (!featuredSet) {
+      const tid = document.getElementById('_thumbnail_id');
+      if (tid) { tid.value = String(id); featuredSet = true; }
+    }
+    return { ok: true, id, featuredSet };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
   }
 }
 
@@ -661,17 +1023,30 @@ async function fillActiveTab(training, btn) {
       author: 'Welton Hong',
       publishDate: parsePublishDate(training.dateStr)
     };
+  } else if (niche.rrmTraining) {
+    // RRM Trainings post type: Industries term + Training recording link.
+    messageType = 'RRM_TRAINING_FILL_POST';
+    payload = {
+      rrmTraining: true,
+      title: training.title,
+      content: buildPostContent(training, niche),
+      author: 'Welton Hong',
+      industry: niche.industry,
+      ytUrl: training.ytLink ? youTubeWatchUrl(training.ytLink) : '',
+      publishDate: parsePublishDate(training.dateStr),
+      hasPicture: !!training.picture
+    };
   } else {
     // POST: parsed body + popmake button, with categories + primary category.
-    const html = renderContent(training.shortDesc, training.blocks, training.cta, niche.popmakeId);
     messageType = 'RRM_TRAINING_FILL_POST';
     payload = {
       title: training.title,
-      content: html,
+      content: buildPostContent(training, niche),
       author: 'Welton Hong',
       categories: niche.categories,
       primaryCategory: niche.primaryCategory,
-      publishDate: parsePublishDate(training.dateStr)
+      publishDate: parsePublishDate(training.dateStr),
+      hasPicture: !!training.picture
     };
   }
 
@@ -681,7 +1056,20 @@ async function fillActiveTab(training, btn) {
   btn.innerHTML = '<span class="spinner"></span>Filling…';
   try {
     const res = await chrome.tabs.sendMessage(tab.id, { type: messageType, payload });
-    if (res && res.ok) {
+    // Picture goes last, once the editor is filled. Result is shown on the
+    // card and in the on-page progress panel (which waits for it).
+    if (res && res.ok && payload.hasPicture && res.status && !res.status.error) {
+      btn.innerHTML = '<span class="spinner"></span>Uploading picture…';
+      const card = btn.closest('.card');
+      const picStatus = card && card.querySelector('.pic-status');
+      const pr = await setFeaturedPicture(tab, training.picture);
+      if (picStatus) {
+        picStatus.textContent = `Picture: ${pr.status === 'done' ? '✓ ' : pr.status === 'skipped' ? '– ' : '✗ '}${pr.detail}`;
+        picStatus.className = `pic-status ${pr.status === 'failed' ? 'warn' : 'ok'}`;
+      }
+      try { await chrome.tabs.sendMessage(tab.id, { type: 'RRM_TRAINING_PICTURE_RESULT', payload: pr }); } catch {}
+    }
+    if (res && res.ok && !(res.status && res.status.error)) {
       btn.textContent = 'Filled ✓';
       setTimeout(() => {
         btn.textContent = original;
@@ -701,7 +1089,7 @@ async function fillActiveTab(training, btn) {
     btn.classList.remove('busy');
     btn.textContent = original;
     refreshFillButtons();
-    alert(`Could not reach the WordPress ${mode}. Make sure the active tab is the New ${mode === 'page' ? 'Page' : 'Post'} screen on the matching site.`);
+    alert(`Could not reach the WordPress ${mode}. Make sure the active tab is the ${mode === 'page' ? 'New Page' : niche.rrmTraining ? 'Trainings → Add Training' : 'New Post'} screen on the matching site (reload that tab if the helper was just updated).`);
   }
 }
 

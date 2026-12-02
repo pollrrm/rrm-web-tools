@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "RRM Training Helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Side-panel helper for prefilling Training/Workshop posts on RRM niche WordPress sites. Paste the task email → parse → click Fill on the active New Post page. Independent of the RRM WP Helper (video) and RRM Blog Helper extensions.",
-  "permissions": ["storage", "sidePanel", "tabs"],
+  "permissions": ["storage", "sidePanel", "tabs", "scripting"],
   "host_permissions": [
     "https://www.rrmathome.com/*",
     "https://rrmathome.com/*",

@@ -16,9 +16,24 @@
 //
 // Yoast SEO Title / Meta Description are NOT filled — training posts use
 // Yoast's variable defaults (Page Separator Site title) per spec.
+//
+// Site branch — RRM "Trainings" custom post type (post_type=rrm_training,
+// payload.rrmTraining): steps 4–5 become the Industries term
+// (#rrm_industrychecklist, flat Funeral / Cemetery) and the "Training
+// recording" YouTube link box; no primary category. Excerpt + Yoast untouched.
+//
+// Picture: when payload.hasPicture, the panel stays open with a "Picture"
+// step until the side panel uploads it and sends RRM_TRAINING_PICTURE_RESULT.
+
+let pendingPicture = null; // { ui, timer } while waiting for the upload result
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.payload) return;
+  if (msg.type === 'RRM_TRAINING_PICTURE_RESULT') {
+    finishPictureStep(msg.payload);
+    sendResponse({ ok: true });
+    return;
+  }
   if (msg.type === 'RRM_TRAINING_FILL_POST') {
     fillPost(msg.payload).then((status) => {
       sendResponse({ ok: true, status });
@@ -119,7 +134,178 @@ async function fillPage(p) {
   return {};
 }
 
+// Leaves the progress panel open with the Picture step running; the side
+// panel reports the upload result. Gives up after 2 minutes.
+function awaitPictureStep(ui) {
+  ui.update('picture', 'running', 'uploading…');
+  if (pendingPicture) clearTimeout(pendingPicture.timer);
+  pendingPicture = {
+    ui,
+    timer: setTimeout(() => finishPictureStep({ status: 'failed', detail: 'no upload result — set it by hand' }), 120000)
+  };
+}
+
+function finishPictureStep(r) {
+  if (!pendingPicture) return;
+  const { ui, timer } = pendingPicture;
+  clearTimeout(timer);
+  pendingPicture = null;
+  ui.update('picture', (r && r.status) || 'failed', (r && r.detail) || null);
+  ui.finish(ui.allDone());
+}
+
+function isRrmTrainingPage() {
+  const body = document.body;
+  if (body && body.classList.contains('post-type-rrm_training')) return true;
+  if (new URLSearchParams(location.search).get('post_type') === 'rrm_training') return true;
+  return false;
+}
+
+// Finds the YouTube input in the "Training recording" box. Tries likely ids
+// first, then the input inside the postbox whose heading says "Training
+// recording", then any input whose field label mentions a YouTube link.
+function findRecordingInput() {
+  for (const id of ['rrmw-youtube', 'rrmw-recording', 'rrmw-training-youtube', 'rrmw-training-recording']) {
+    const el = document.getElementById(id);
+    if (el) return el;
+  }
+  const textInput = 'input[type="url"], input[type="text"], input:not([type])';
+  for (const box of document.querySelectorAll('#poststuff .postbox')) {
+    const head = box.querySelector('.hndle, h2, h3');
+    if (head && /training\s+recording/i.test(head.textContent || '')) {
+      const el = box.querySelector(textInput);
+      if (el) return el;
+    }
+  }
+  for (const el of document.querySelectorAll(`#poststuff ${textInput.split(', ').join(', #poststuff ')}`)) {
+    const lbl = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    const near = (lbl && lbl.textContent) || (el.closest('p, div, td') || {}).textContent || '';
+    if (/youtube\s+link/i.test(near)) return el;
+  }
+  return null;
+}
+
+// Ticks one Industries term (flat checklist) on the RRM Trainings editor.
+function tickIndustry(name) {
+  const want = String(name || '').trim().toLowerCase();
+  const labels = document.querySelectorAll('#rrm_industrychecklist label');
+  for (const lbl of labels) {
+    if (lbl.textContent.trim().toLowerCase() === want) {
+      const cb = lbl.querySelector('input[type="checkbox"]');
+      if (cb) { tickCheckbox(cb); return { ok: cb.checked }; }
+    }
+  }
+  const available = [...labels].map(l => l.textContent.trim());
+  console.warn(`[RRM Training Helper] Industry "${name}" not found. Available:`, available);
+  return { ok: false, available };
+}
+
+async function fillRrmTraining(p) {
+  const ui = createProgressUI('RRM Training Helper — Filling training…');
+  ui.addStep('title', 'Title');
+  if (p.publishDate) ui.addStep('date',      `Publish: ${formatPublishLabel(p.publishDate)}`);
+  if (p.author)      ui.addStep('author',    'Author');
+  ui.addStep('industry', `Industry: ${p.industry}`);
+  if (p.ytUrl)       ui.addStep('recording', 'Training recording (YouTube link)');
+  if (p.content)     ui.addStep('content',   'Content');
+  if (p.hasPicture)  ui.addStep('picture',   'Picture');
+
+  try {
+    ui.update('title', 'running', 'waiting for editor');
+    await waitFor(() => document.getElementById('title'), { timeout: 15000 });
+  } catch {
+    ui.update('title', 'failed', 'not on a post page');
+    ui.finish(false);
+    return { error: 'not-on-post-page' };
+  }
+  // Guard: a normal Blog post on RRM has no Industries box — filling it would
+  // half-work. Stop before touching anything.
+  if (!isRrmTrainingPage() && !document.getElementById('rrm_industrychecklist')) {
+    ui.update('title', 'failed', 'this isn\'t the Trainings editor — open Trainings → Add Training');
+    ui.finish(false);
+    return { error: 'not-rrm-training' };
+  }
+
+  // 1. Title
+  const titleEl = document.getElementById('title');
+  if (p.title) {
+    setNativeValue(titleEl, p.title);
+    titleEl.focus(); titleEl.blur();
+    ui.update('title', 'done');
+  } else {
+    ui.update('title', 'skipped');
+  }
+
+  // 2. Publish Date
+  if (p.publishDate) {
+    ui.update('date', 'running');
+    const ok = await fillPublishDate(p.publishDate);
+    ui.update('date', ok ? 'done' : 'failed', ok ? null : 'date controls not found');
+  }
+
+  // 3. Author
+  if (p.author) {
+    ui.update('author', 'running', 'waiting for dropdown');
+    const a = await setAuthor(p.author);
+    if (a.ok) ui.update('author', 'done'); // RRM lists "Welton Hong (email)" — partial match is expected
+    else if (a.reason === 'no-dropdown') ui.update('author', 'failed', 'enable Author in Screen Options');
+    else ui.update('author', 'failed', `"${p.author}" not in list — see console`);
+  }
+
+  // 4. Industries term
+  ui.update('industry', 'running');
+  const ind = tickIndustry(p.industry);
+  ui.update('industry', ind.ok ? 'done' : 'failed',
+    ind.ok ? null : `"${p.industry}" not in the Industries box`);
+
+  // 5. Training recording link
+  if (p.ytUrl) {
+    ui.update('recording', 'running');
+    const input = findRecordingInput();
+    if (input) {
+      setNativeValue(input, p.ytUrl);
+      ui.update('recording', 'done');
+    } else {
+      console.warn('[RRM Training Helper] Training recording field not found.');
+      ui.update('recording', 'failed', 'Training recording box not found — paste the link by hand');
+    }
+  }
+
+  // 6. Content
+  if (p.content) {
+    ui.update('content', 'running');
+    const r = await writeEditorContent(p.content);
+    ui.update('content', r.ok ? 'done' : 'failed', r.detail);
+  }
+
+  if (p.hasPicture) awaitPictureStep(ui);
+  else ui.finish(ui.allDone());
+  return {};
+}
+
+// Text-mode write → toggle back to Visual so TinyMCE reloads from the textarea.
+async function writeEditorContent(html) {
+  const ta = document.getElementById('content');
+  if (!ta) return { ok: false, detail: '#content textarea not found' };
+  const wrap = document.getElementById('wp-content-wrap');
+  const wasVisual = wrap && wrap.classList.contains('tmce-active');
+  const canSwitch = !!(window.switchEditors && window.switchEditors.go);
+  if (wasVisual && canSwitch) {
+    try { window.switchEditors.go('content', 'html'); } catch {}
+    await new Promise(r => setTimeout(r, 250));
+  }
+  setNativeValue(ta, html);
+  if (wasVisual && canSwitch) {
+    await new Promise(r => setTimeout(r, 150));
+    try { window.switchEditors.go('content', 'tmce'); } catch {}
+  } else if (window.tinymce && window.tinymce.get && window.tinymce.get('content')) {
+    try { window.tinymce.get('content').load(); } catch {}
+  }
+  return { ok: true, detail: wasVisual ? 'toggled Text → Visual to load' : null };
+}
+
 async function fillPost(p) {
+  if (p.rrmTraining) return fillRrmTraining(p);
   const categories = (Array.isArray(p.categories) && p.categories.length)
     ? p.categories
     : ['Trainings'];
@@ -134,6 +320,7 @@ async function fillPost(p) {
   ui.addStep('category', categoryStepLabel);
   if (p.primaryCategory) ui.addStep('primary', `Primary category: ${p.primaryCategory}`);
   if (p.content)         ui.addStep('content', 'Content');
+  if (p.hasPicture)      ui.addStep('picture', 'Picture');
 
   try {
     ui.update('title', 'running', 'waiting for editor');
@@ -223,8 +410,8 @@ async function fillPost(p) {
     }
   }
 
-  const allOk = ui.allDone();
-  ui.finish(allOk);
+  if (p.hasPicture) awaitPictureStep(ui);
+  else ui.finish(ui.allDone());
   return { categoryResult: catResult, authorResult };
 }
 
