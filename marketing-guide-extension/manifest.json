@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "RRM Marketing Guide Helper",
-  "version": "0.1.0",
-  "description": "Side-panel helper for prefilling Marketing Guide posts + thank-you pages on RRM niche WordPress sites. Paste the email → pick site/topic → Fill Post and Fill Page. Independent of the Video, Blog, and Training helpers.",
-  "permissions": ["storage", "sidePanel", "tabs"],
+  "version": "0.3.0",
+  "description": "Side-panel helper for prefilling Marketing Guide posts + thank-you pages on RRM niche WordPress sites. Paste the email → pick site/topic → Fill Post and Fill Page. Can also pull the PDF cover, convert it to a JPG, upload it, and set the featured image. Independent of the Video, Blog, and Training helpers.",
+  "permissions": ["storage", "sidePanel", "tabs", "scripting"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "host_permissions": [
     "https://www.rrmathome.com/*",
     "https://rrmathome.com/*",
@@ -12,7 +15,9 @@
     "https://www.ringringmarketing.com/*",
     "https://ringringmarketing.com/*",
     "https://www.hospicehavenmarketing.com/*",
-    "https://hospicehavenmarketing.com/*"
+    "https://hospicehavenmarketing.com/*",
+    "https://rrm-partner-assets.s3.us-east-2.amazonaws.com/*",
+    "https://rrm-partner-assets.s3.amazonaws.com/*"
   ],
   "action": {
     "default_title": "RRM Marketing Guide Helper — open side panel",

@@ -10,13 +10,19 @@
 //   Hospice:    Marketing Guides (top-level only)
 // Each topic carries `paths` (array of category paths to tick) + `primary`.
 // ============================================================================
+// RRM's site was rebuilt: Marketing Guides are the `rrm_guide` custom post
+// type (`rrmGuide: true`). The topic is an Industries term (rrm_industry, flat
+// Funeral / Cemetery), the PDF goes in the "Guide download → PDF address" box,
+// and the download page + request form come from the template — so RRM has no
+// popup button and no thank-you page to fill.
 const SITES = [
   {
     id: 'rrm', name: 'RRM (ringringmarketing.com)',
     host: 'ringringmarketing.com', hostRe: /(^|\.)ringringmarketing\.com$/i,
+    rrmGuide: true,
     topics: [
-      { id: 'funeral',  name: 'Funeral',  paths: [['Funeral',  'Marketing Guides']], primary: 'Funeral'  },
-      { id: 'cemetery', name: 'Cemetery', paths: [['Cemetery', 'Marketing Guides']], primary: 'Cemetery' }
+      { id: 'funeral',  name: 'Funeral',  industry: 'Funeral',  aliases: ['funeral home', 'funeral homes', 'deathcare'] },
+      { id: 'cemetery', name: 'Cemetery', industry: 'Cemetery', aliases: ['cemeteries'] }
     ]
   },
   {
@@ -27,8 +33,10 @@ const SITES = [
       // under it. No separate top-level Marketing Guides.
       { id: 'flooring',        name: 'Flooring',         paths: [['Flooring', 'Marketing Guides']],        primary: 'Flooring' },
       { id: 'hvac',            name: 'HVAC',             paths: [['HVAC', 'Marketing Guides']],            primary: 'HVAC' },
-      { id: 'windowdoor',      name: 'Window Door',      paths: [['Window Door', 'Marketing Guides']],     primary: 'Window Door' },
-      { id: 'windowcovering',  name: 'Window Covering',  paths: [['Window Covering', 'Marketing Guides']], primary: 'Window Covering' },
+      { id: 'windowdoor',      name: 'Window Door',      paths: [['Window Door', 'Marketing Guides']],     primary: 'Window Door',
+        aliases: ['window & door', 'window and door', 'windows & doors', 'windows and doors', 'window/door'] },
+      { id: 'windowcovering',  name: 'Window Covering',  paths: [['Window Covering', 'Marketing Guides']], primary: 'Window Covering',
+        aliases: ['window coverings'] },
       { id: 'general',         name: 'General (Marketing Guides only)', paths: [['Marketing Guides']],     primary: 'Marketing Guides' }
     ]
   },
@@ -50,22 +58,106 @@ const SITES = [
   }
 ];
 
-// Fixed post popup button — same for every niche.
-const POST_BUTTON = '<div class="cstm-btn-wrap"><a class="popmake-2273 cstm-btn-popup">Download Guide Now</a></div>';
+// ============================================================================
+// Topic auto-detect — the email usually starts with a niche line ("Cemetery",
+// "Home Care", …). Detection is scoped to the selected site (which follows the
+// active tab):
+//   1. a standalone line equal to a topic name / alias (strongest signal)
+//   2. else the title / subheading mentioning exactly one topic
+//   3. else leave the dropdown alone and ask the user to check it.
+// "General" topics are never auto-picked.
+// ============================================================================
+function topicTerms(t) {
+  return [t.name, ...(t.aliases || [])].map(s => s.toLowerCase());
+}
+
+function detectTopic(site, g) {
+  const candidates = site.topics.filter(t => t.id !== 'general');
+  const norm = (s) => stripStrong(s).replace(/[:\-–—]+\s*$/, '').trim().toLowerCase();
+  for (const line of g.lines || []) {
+    const l = norm(line);
+    if (!l) continue;
+    const hit = candidates.find(t => topicTerms(t).includes(l));
+    if (hit) return { topic: hit, how: 'email' };
+  }
+  const hay = `${g.title || ''} ${g.subheading || ''}`.toLowerCase();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hits = candidates.filter(t => topicTerms(t).some(term => new RegExp(`\\b${esc(term)}\\b`).test(hay)));
+  if (hits.length === 1) return { topic: hits[0], how: 'title' };
+  return null;
+}
+
+// Applies the detected topic to the dropdown and records a note for the card.
+function applyDetectedTopic() {
+  if (!parsed) return;
+  const d = detectTopic(selectedSite, parsed);
+  parsed.detected = d; // kept so a manual dropdown change can be checked against it
+  if (d) {
+    selectedTopic = d.topic;
+    topicSelect.value = d.topic.id;
+  }
+  refreshTopicNote();
+}
+
+// Card note for the topic: green when the dropdown matches what the email
+// says, amber when the user picked a different topic (non-blocking — they may
+// know better), amber when nothing could be detected.
+function refreshTopicNote() {
+  if (!parsed) return;
+  const d = parsed.detected;
+  const source = d && (d.how === 'email' ? 'email' : 'title');
+  if (!d) {
+    parsed.topicNote = parsed.userPicked ? null
+      : { ok: false, text: 'Couldn\'t tell the topic from the email — check the Topic dropdown.' };
+  } else if (selectedTopic && selectedTopic.id === d.topic.id) {
+    parsed.topicNote = { ok: true, text: `Topic set to ${d.topic.name} from the ${source}.` };
+  } else {
+    parsed.topicNote = { ok: false, text: `⚠ The ${source} says ${d.topic.name}, but Topic is set to ${selectedTopic ? selectedTopic.name : '—'}. Double-check before filling.` };
+  }
+}
+
+// Warns when the email's "Site:" line names a different site than the one
+// selected (the selected site follows the active tab).
+function siteMismatchNote() {
+  if (!parsed || !parsed.siteUrl) return '';
+  let host = '';
+  try { host = new URL(parsed.siteUrl).hostname; } catch { return ''; }
+  if (selectedSite.hostRe.test(host)) return '';
+  return `This email is for ${host.replace(/^www\./, '')}, but the selected site is ${selectedSite.host}.`;
+}
+
+// Post popup button — label comes from the email's "CTA Button:" line.
+const DEFAULT_CTA = 'Download Guide Now';
+function buildPostButton(cta) {
+  return `<div class="cstm-btn-wrap"><a class="popmake-2273 cstm-btn-popup">${escapeHtmlForTag(cta || DEFAULT_CTA)}</a></div>`;
+}
+
+// Link label: "Link:", "AWS Link:", "PDF Link:", "Download Link:" etc.
+const LINK_LABEL = '(?:[a-z0-9]+\\s+){0,3}link';
+// Title label: "Title:", "Lead Magnet Title:", "Guide Title:", "Post Title:" etc.
+// Up to 3 words may precede "title". A plain "Title:" is preferred when present.
+const TITLE_LABEL = '(?:[a-z0-9]+\\s+){0,3}title';
 
 // Thank-you PAGE template.
 //   {TITLE}          = post title, placed inside the <h3>
 //   {GUIDE_URL_RAW}  = the guide URL as-is, for the image's clickable link=
 //   {GUIDE_URL_ENC}  = encodeURIComponent(url), for the vc_btn link=
-// The book-cover image id (14056) and its css id are left as-is — the team
-// swaps the actual book image manually after filling. content_placement="middle"
+//   {IMAGE_ID}       = book-cover Media Library ID from the side panel's
+//                      Image ID field; blank → DEFAULT_IMAGE_ID placeholder.
+// content_placement="middle"
 // sets the inner row's Content Position to Middle. The </p> … <p> wrapping
 // around the <h3> matches how WPBakery stores the text block.
-const PAGE_TEMPLATE = `[vc_row el_id="bodyPaddingTop" css=".vc_custom_1668798838512{margin-top: -50px !important;padding-top: 100px !important;}"][vc_column css=".vc_custom_1668798718225{padding-top: 0px !important;}"][vc_custom_heading text="HERE'S YOUR REQUESTED GUIDE" font_container="tag:h1|text_align:center|color:%23004e92" google_fonts="font_family:Exo%3A100%2C100italic%2C200%2C200italic%2C300%2C300italic%2Cregular%2Citalic%2C500%2C500italic%2C600%2C600italic%2C700%2C700italic%2C800%2C800italic%2C900%2C900italic|font_style:900%20bold%20regular%3A900%3Anormal" css=".vc_custom_1644601659694{margin-bottom: 35px !important;}"][vc_row_inner content_placement="middle" el_class="cstm-flex-middle-align" el_id="rrmBullseyeMethodFlex"][vc_column_inner width="1/2"][vc_single_image image="14056" img_size="large" alignment="center" onclick="custom_link" img_link_target="_blank" css=".vc_custom_1783357865272{margin-bottom: 0px !important;}" el_class="bookshadow" link="{GUIDE_URL_RAW}"][/vc_column_inner][vc_column_inner width="1/2" css=".vc_custom_1668798801948{padding-top: 30px !important;}"][vc_column_text]</p>
+const PAGE_TEMPLATE = `[vc_row el_id="bodyPaddingTop" css=".vc_custom_1668798838512{margin-top: -50px !important;padding-top: 100px !important;}"][vc_column css=".vc_custom_1668798718225{padding-top: 0px !important;}"][vc_custom_heading text="HERE'S YOUR REQUESTED GUIDE" font_container="tag:h1|text_align:center|color:%23004e92" google_fonts="font_family:Exo%3A100%2C100italic%2C200%2C200italic%2C300%2C300italic%2Cregular%2Citalic%2C500%2C500italic%2C600%2C600italic%2C700%2C700italic%2C800%2C800italic%2C900%2C900italic|font_style:900%20bold%20regular%3A900%3Anormal" css=".vc_custom_1644601659694{margin-bottom: 35px !important;}"][vc_row_inner content_placement="middle" el_class="cstm-flex-middle-align" el_id="rrmBullseyeMethodFlex"][vc_column_inner width="1/2"][vc_single_image image="{IMAGE_ID}" img_size="large" alignment="center" onclick="custom_link" img_link_target="_blank" css=".vc_custom_1783357865272{margin-bottom: 0px !important;}" el_class="bookshadow" link="{GUIDE_URL_RAW}"][/vc_column_inner][vc_column_inner width="1/2" css=".vc_custom_1668798801948{padding-top: 30px !important;}"][vc_column_text]</p>
 
 <h3 style="color: #004e92;"><em><strong>{TITLE}</strong></em></h3>
 
 <p>[/vc_column_text][vc_btn title="Download Now" link="url:{GUIDE_URL_ENC}|target:_blank" el_class="cstm-btn-gradient"][/vc_column_inner][/vc_row_inner][/vc_column][/vc_row]`;
+
+const DEFAULT_IMAGE_ID = '14056';
+function resolveImageId(v) {
+  const id = String(v || '').replace(/\D/g, '');
+  return id || DEFAULT_IMAGE_ID;
+}
 
 const MONTH_NAMES = {
   january:1, february:2, march:3, april:4, may:5, june:6, july:7, august:8,
@@ -80,6 +172,7 @@ let parsed = null;      // { title, subheading, blocks, pdfUrl, cta, dateStr }
 let selectedSite = SITES[0];
 let selectedTopic = SITES[0].topics[0];
 let canFill = false;
+let imageIdValue = '';  // thank-you page book-cover image ID (blank = default)
 
 const scopeEl    = document.getElementById('scope');
 const siteSelect = document.getElementById('siteSelect');
@@ -113,11 +206,14 @@ function populateTopics() {
 siteSelect.addEventListener('change', () => {
   selectedSite = SITES.find(s => s.id === siteSelect.value) || SITES[0];
   populateTopics();
+  applyDetectedTopic();
   refreshTabStatus();
   renderCard();
 });
 topicSelect.addEventListener('change', () => {
   selectedTopic = selectedSite.topics.find(t => t.id === topicSelect.value) || null;
+  if (parsed) parsed.userPicked = true;
+  refreshTopicNote(); // warns if the pick differs from what the email says
   renderCard();
 });
 
@@ -133,7 +229,7 @@ async function refreshTabStatus() {
       const url = new URL(tab.url);
       const match = SITES.find(s => s.hostRe.test(url.hostname));
       if (match && match.id !== selectedSite.id) {
-        selectedSite = match; siteSelect.value = match.id; populateTopics(); renderCard();
+        selectedSite = match; siteSelect.value = match.id; populateTopics(); applyDetectedTopic(); renderCard();
       }
     } catch {}
   }
@@ -148,7 +244,9 @@ async function refreshTabStatus() {
       tabStatus.textContent = `Ready: ${url.hostname}${url.pathname}`;
       tabStatus.className = 'status-line ok'; canFill = true;
     } else {
-      tabStatus.textContent = `Open a New Post / New Page on ${selectedSite.host} to enable Fill.`;
+      tabStatus.textContent = selectedSite.rrmGuide
+        ? `Open Marketing Guides → Add Marketing Guide on ${selectedSite.host} to enable Fill.`
+        : `Open a New Post / New Page on ${selectedSite.host} to enable Fill.`;
       tabStatus.className = 'status-line warn'; canFill = false;
     }
   }
@@ -161,8 +259,13 @@ refreshTabStatus();
 function refreshFillButtons() {
   results.querySelectorAll('.fill-btn').forEach(btn => {
     if (btn.classList.contains('busy')) return;
-    btn.disabled = !canFill;
-    btn.title = canFill ? '' : `Open a New Post / Page on ${selectedSite.host} first`;
+    // The cover button also needs a PDF link in the extracted email.
+    const needsPdf = btn.id === 'coverBtn';
+    const enabled = canFill && (!needsPdf || (parsed && parsed.pdfUrl));
+    btn.disabled = !enabled;
+    btn.title = enabled ? '' :
+      (needsPdf && !(parsed && parsed.pdfUrl) ? 'No PDF link found in the email'
+        : `Open a New Post / Page on ${selectedSite.host} first`);
   });
 }
 
@@ -197,7 +300,7 @@ function normalizeHtmlToText(html) {
   // Strip <strong> from known label lines so /^label:/ matches.
   text = text.split('\n').map(line => {
     const s = stripStrong(line);
-    if (/^(link|title|subheading|sub heading|short description|body|cta button)\s*:/i.test(s.trim())) return s;
+    if (/^((?:[a-z0-9]+\s+){0,3}(?:link|title)|subheading|sub heading|short description|body|cta button)\s*:/i.test(s.trim())) return s;
     return line;
   }).join('\n');
   return text.trim();
@@ -212,8 +315,10 @@ function parseGuide(text) {
   const clean = (l) => stripStrong(l).trim();
   const idxOf = (re) => lines.findIndex(l => re.test(clean(l)));
 
-  const linkIdx  = idxOf(/^link\s*:/i);
-  const titleIdx = idxOf(/^title\s*:/i);
+  const linkIdx  = idxOf(new RegExp(`^${LINK_LABEL}\\s*:`, 'i'));
+  // Prefer a plain "Title:" line; otherwise accept "Lead Magnet Title:" etc.
+  let titleIdx = idxOf(/^title\s*:/i);
+  if (titleIdx < 0) titleIdx = idxOf(new RegExp(`^${TITLE_LABEL}\\s*:`, 'i'));
   const subIdx   = idxOf(/^(subheading|sub heading|short description)\s*:/i);
   const bodyIdx  = idxOf(/^body\s*:/i);
   const ctaIdx   = idxOf(/^cta button\s*:/i);
@@ -224,7 +329,7 @@ function parseGuide(text) {
     return m && m[1] ? m[1].trim() : '';
   };
 
-  let pdfUrl = getInline(linkIdx, /^link\s*:\s*(.+)$/i);
+  let pdfUrl = getInline(linkIdx, new RegExp(`^${LINK_LABEL}\\s*:\\s*(.+)$`, 'i'));
   // If the URL wasn't on the label line, grab the next non-blank line.
   if (linkIdx >= 0 && !pdfUrl) {
     for (let i = linkIdx + 1; i < lines.length; i++) { if (lines[i].trim()) { pdfUrl = clean(lines[i]); break; } }
@@ -232,8 +337,19 @@ function parseGuide(text) {
   // Extract just the URL token if there's extra text around it.
   const urlMatch = pdfUrl.match(/https?:\/\/\S+/);
   if (urlMatch) pdfUrl = urlMatch[0];
+  // "Site: https://www.ringringmarketing.com/" — which site the email is for.
+  const siteIdx = idxOf(/^site\s*:/i);
+  const siteMatch = siteIdx >= 0 ? clean(lines[siteIdx]).match(/https?:\/\/\S+/) : null;
+  const siteUrl = siteMatch ? siteMatch[0] : '';
 
-  const title = getInline(titleIdx, /^title\s*:\s*(.+)$/i);
+  // No link label at all — fall back to the first URL anywhere in the email
+  // (skipping the "Site:" line's homepage URL).
+  if (linkIdx < 0) {
+    const anyUrl = lines.filter((_, i) => i !== siteIdx).join('\n').match(/https?:\/\/\S+/);
+    if (anyUrl) pdfUrl = anyUrl[0];
+  }
+
+  const title = getInline(titleIdx, new RegExp(`^${TITLE_LABEL}\\s*:\\s*(.+)$`, 'i'));
   let subheading = getInline(subIdx, /^(?:subheading|sub heading|short description)\s*:\s*(.+)$/i);
   if (subIdx >= 0 && !subheading) {
     for (let i = subIdx + 1; i < lines.length; i++) { if (lines[i].trim()) { subheading = clean(lines[i]); break; } }
@@ -252,7 +368,10 @@ function parseGuide(text) {
   }
   const blocks = parseBodyBlocks(bodyLines);
 
-  return { title, subheading, blocks, pdfUrl, cta, dateStr: '' };
+  // Header lines (everything before Body:) — where the niche line lives.
+  const headerLines = bodyIdx >= 0 ? lines.slice(0, bodyIdx) : lines;
+
+  return { title, subheading, blocks, pdfUrl, cta, siteUrl, lines: headerLines, dateStr: '' };
 }
 
 function parseBodyBlocks(lines) {
@@ -292,21 +411,45 @@ function renderPostContent(g) {
     if (b.type === 'p') parts.push(b.items.join('\n'));
     else if (b.type === 'ul') parts.push(`<ul>\n${b.items.map(it => `\t<li>${escapeHtmlForTag(it)}</li>`).join('\n')}\n</ul>`);
   }
-  parts.push(POST_BUTTON);
+  parts.push(buildPostButton(g.cta));
   return parts.join('\n\n');
+}
+
+// RRM Marketing Guides body (rrm_guide post type). Matches the published RRM
+// guides: explicit <p> per line (bold subheading in its own <p>), bullets as
+// <ul>, and NO button — the post template shows the request form.
+function renderPostContentRrm(g) {
+  const parts = [];
+  if (g.subheading) parts.push(`<p><strong>${escapeHtmlForTag(g.subheading)}</strong></p>`);
+  for (const b of g.blocks) {
+    if (b.type === 'p') {
+      for (const line of b.items) parts.push(`<p>${escapeHtmlForTag(line)}</p>`);
+    } else if (b.type === 'ul') {
+      parts.push(`<ul>\n${b.items.map(it => `\t<li>${escapeHtmlForTag(it)}</li>`).join('\n')}\n</ul>`);
+    }
+  }
+  return parts.join('\n');
+}
+
+function postContentFor(g) {
+  return selectedSite.rrmGuide ? renderPostContentRrm(g) : renderPostContent(g);
 }
 
 // ============================================================================
 // Page content — thank-you template with title + encoded guide URL
 // ============================================================================
-function buildPageContent(title, pdfUrl) {
+function buildPageContent(title, pdfUrl, imageId) {
   const raw = pdfUrl || '';
   const enc = pdfUrl ? encodeURIComponent(pdfUrl) : '';
   return PAGE_TEMPLATE
     .replace('{TITLE}', escapeHtmlForTag(title || ''))
     .replace('{GUIDE_URL_RAW}', raw)
-    .replace('{GUIDE_URL_ENC}', enc);
+    .replace('{GUIDE_URL_ENC}', enc)
+    .replace('{IMAGE_ID}', resolveImageId(imageId));
 }
+
+// Thank-you page title = post title + " - Thank You".
+function pageTitleFor(title) { return `${title} - Thank You`; }
 
 // WP-style slug from the title (matches sanitize_title closely enough).
 function sanitizeTitleToSlug(title) {
@@ -343,33 +486,93 @@ function attachCopyHandlers(root) {
 function renderCard() {
   results.innerHTML = '';
   if (!parsed) { results.innerHTML = '<div class="empty">Paste an email and click Extract.</div>'; return; }
-  const postHtml = renderPostContent(parsed);
+  const rrm = !!selectedSite.rrmGuide;
+  const postHtml = postContentFor(parsed);
   const slug = sanitizeTitleToSlug(parsed.title) + '-thank-you';
-  const pageHtml = buildPageContent(parsed.title, parsed.pdfUrl);
-  const catLabel = (selectedTopic ? selectedTopic.paths.map(p => p.join(' → ')).join('  +  ') : 'Marketing Guides') +
+  const pageHtml = buildPageContent(parsed.title, parsed.pdfUrl, imageIdValue);
+  const catLabel = rrm ? '' :
+    (selectedTopic ? selectedTopic.paths.map(p => p.join(' → ')).join('  +  ') : 'Marketing Guides') +
     (selectedTopic && selectedTopic.primary ? `  ·  Primary: ${selectedTopic.primary}` : '');
+
+  // RRM: Industries term + PDF address box; the download page is automatic, so
+  // no button / thank-you page / page image ID.
+  const siteRows = rrm
+    ? fieldRow('Industry', escapeHtml(selectedTopic ? selectedTopic.industry : '—'))
+    : `${fieldRow('Button', escapeHtml(parsed.cta || `${DEFAULT_CTA} (default)`), parsed.cta || DEFAULT_CTA)}
+       ${fieldRow('Category', escapeHtml(catLabel))}
+       ${fieldRow('Page title', escapeHtml(pageTitleFor(parsed.title)), pageTitleFor(parsed.title))}
+       ${fieldRow('Page slug', escapeHtml(slug), slug)}`;
 
   const div = document.createElement('div');
   div.className = 'card';
   div.innerHTML = `
     <div class="title">${escapeHtml(parsed.title)}</div>
     <div class="meta">${escapeHtml(selectedSite.name)} · ${escapeHtml(selectedTopic ? selectedTopic.name : '')}</div>
+    ${parsed.topicNote ? `<div class="note ${parsed.topicNote.ok ? 'note-ok' : 'note-warn'}">${escapeHtml(parsed.topicNote.text)}</div>` : ''}
+    ${siteMismatchNote() ? `<div class="note note-warn">⚠ ${escapeHtml(siteMismatchNote())}</div>` : ''}
 
     ${fieldRow('Title', escapeHtml(parsed.title), parsed.title)}
     ${fieldRow('Subheading', escapeHtml(parsed.subheading || '—'), parsed.subheading || '')}
-    ${fieldRow('PDF Link', escapeHtml(parsed.pdfUrl || '—'), parsed.pdfUrl || '')}
-    ${fieldRow('Category', escapeHtml(catLabel))}
-    ${fieldRow('Page slug', escapeHtml(slug), slug)}
+    ${fieldRow(rrm ? 'PDF Link (Guide download)' : 'PDF Link', escapeHtml(parsed.pdfUrl || '—'), parsed.pdfUrl || '')}
+    ${siteRows}
 
     ${contentPreview('Post Content (HTML)', postHtml)}
-    ${contentPreview('Page Content (WPBakery)', pageHtml)}
+    ${rrm ? '' : `<div id="pagePreview">${contentPreview('Page Content (WPBakery)', pageHtml)}</div>`}
 
-    <button class="fill-btn fill-post-btn" data-mode="post" ${canFill ? '' : `disabled title="Open a New Post on ${selectedSite.host} first"`}>Fill This Post</button>
-    <button class="fill-btn fill-page-btn" data-mode="page" ${canFill ? '' : `disabled title="Open a New Page on ${selectedSite.host} first"`}>Fill This Page</button>
+    ${parsed.topicNote && !parsed.topicNote.ok && parsed.detected ? `<div class="note note-warn">${escapeHtml(parsed.topicNote.text)}</div>` : ''}
+    <button class="fill-btn fill-post-btn" data-mode="post" ${canFill ? '' : `disabled title="Open ${rrm ? 'Marketing Guides → Add Marketing Guide' : 'a New Post'} on ${selectedSite.host} first"`}>Fill This Post</button>
+    <button class="fill-btn cover-btn" id="coverBtn" ${(canFill && parsed.pdfUrl) ? '' : `disabled title="${parsed.pdfUrl ? `Open the ${rrm ? 'Add Marketing Guide' : 'New Post / Page'} editor on ${selectedSite.host} first` : 'No PDF link found in the email'}"`}>Get Cover → Upload + Set Featured</button>
+    <div class="cover-preview" id="coverPreview"></div>
+    ${rrm ? '' : `
+    <div class="image-id-row">
+      <label for="imageIdInput">Page image ID</label>
+      <input id="imageIdInput" type="text" inputmode="numeric" placeholder="${DEFAULT_IMAGE_ID} (default)" value="${escapeHtml(imageIdValue)}">
+    </div>
+    <div class="hint" id="imageIdHint"></div>
+    <button class="fill-btn fill-page-btn" data-mode="page" ${canFill ? '' : `disabled title="Open a New Page on ${selectedSite.host} first"`}>Fill This Page</button>`}
   `;
   div.querySelectorAll('.fill-btn').forEach(btn => btn.addEventListener('click', (e) => fillActiveTab(e.target)));
   attachCopyHandlers(div);
   results.appendChild(div);
+
+  // Image ID edits refresh just the page preview so the input keeps focus.
+  const imgInput = div.querySelector('#imageIdInput');
+  const imgHint = div.querySelector('#imageIdHint');
+  const preview = div.querySelector('#pagePreview');
+  const updateImageHint = () => {
+    if (!imgHint) return;
+    const typed = imageIdValue.replace(/\D/g, '');
+    imgHint.textContent = typed
+      ? `Using image ID ${typed}` + (typed !== imageIdValue.trim() ? ' (non-digits ignored)' : '')
+      : `Blank — uses default ${DEFAULT_IMAGE_ID}; swap the image in WPBakery after filling.`;
+  };
+  updateImageHint();
+  const refreshPagePreview = () => {
+    if (!preview) return;
+    preview.innerHTML = contentPreview('Page Content (WPBakery)', buildPageContent(parsed.title, parsed.pdfUrl, imageIdValue));
+    attachCopyHandlers(preview);
+  };
+  if (imgInput) imgInput.addEventListener('input', () => {
+    imageIdValue = imgInput.value;
+    updateImageHint();
+    refreshPagePreview();
+  });
+
+  // ---- Get Cover Image button ----
+  const coverBtn = div.querySelector('#coverBtn');
+  const coverPreview = div.querySelector('#coverPreview');
+  coverHooks = {
+    previewEl: coverPreview,
+    onUploaded: (att) => {
+      imageIdValue = String(att.id);
+      if (imgInput) imgInput.value = imageIdValue;
+      updateImageHint();
+      refreshPagePreview();
+    }
+  };
+  if (coverBtn) {
+    coverBtn.addEventListener('click', () => getCoverImage({ btn: coverBtn, ...coverHooks }));
+  }
 }
 
 // ============================================================================
@@ -385,11 +588,23 @@ async function fillActiveTab(btn) {
   if (mode === 'page') {
     type = 'RRM_GUIDE_FILL_PAGE';
     payload = {
-      title: parsed.title,
-      content: buildPageContent(parsed.title, parsed.pdfUrl),
+      title: pageTitleFor(parsed.title),
+      content: buildPageContent(parsed.title, parsed.pdfUrl, imageIdValue),
       author: 'Welton Hong',
       publishDate: null,      // pages don't need the scheduled date
       slug
+    };
+  } else if (selectedSite.rrmGuide) {
+    // RRM Marketing Guides post type: Industries term + Guide download PDF.
+    type = 'RRM_GUIDE_FILL_POST';
+    payload = {
+      rrmGuide: true,
+      title: parsed.title,
+      content: renderPostContentRrm(parsed),
+      pdfUrl: parsed.pdfUrl,
+      author: 'Welton Hong',
+      industry: selectedTopic ? selectedTopic.industry : '',
+      publishDate: null
     };
   } else {
     type = 'RRM_GUIDE_FILL_POST';
@@ -403,13 +618,21 @@ async function fillActiveTab(btn) {
       publishDate: null       // guides publish immediately unless you set a date
     };
   }
+  // Fill This Post also sets the PDF cover as the Picture (after the fields).
+  if (mode !== 'page') payload.hasPicture = !!parsed.pdfUrl;
 
   const o = btn.textContent;
   btn.classList.add('busy'); btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>Filling…';
   try {
     const res = await chrome.tabs.sendMessage(tab.id, { type, payload });
-    if (res && res.ok) {
+    const filled = res && res.ok && !(res.status && res.status.error);
+    if (filled && payload.hasPicture) {
+      const setLabel = (t) => { btn.innerHTML = `<span class="spinner"></span>${escapeHtml(t)}`; };
+      const pr = await runCover(tab, { ...coverHooks, setLabel, skipIfSet: true });
+      try { await chrome.tabs.sendMessage(tab.id, { type: 'RRM_GUIDE_PICTURE_RESULT', payload: pr }); } catch {}
+    }
+    if (filled) {
       btn.textContent = 'Filled ✓';
       setTimeout(() => { btn.textContent = o; btn.classList.remove('busy'); refreshFillButtons(); }, 2200);
     } else {
@@ -419,7 +642,217 @@ async function fillActiveTab(btn) {
     }
   } catch (e) {
     btn.classList.remove('busy'); btn.textContent = o; refreshFillButtons();
-    alert(`Could not reach the WordPress ${mode}. Make sure the active tab is the New ${mode === 'page' ? 'Page' : 'Post'} screen on ${selectedSite.host}.`);
+    alert(`Could not reach the WordPress ${mode}. Make sure the active tab is the ${mode === 'page' ? 'New Page' : selectedSite.rrmGuide ? 'Marketing Guides → Add Marketing Guide' : 'New Post'} screen on ${selectedSite.host} (reload that tab if the helper was just updated).`);
+  }
+}
+
+// ============================================================================
+// Cover image — fetch PDF → render page 1 to JPEG → upload to Media Library →
+// set it as the post featured image (and feed the page book-cover image ID).
+// ============================================================================
+const COVER_WIDTH = 1200;      // rendered cover width in px
+const COVER_QUALITY = 0.85;    // JPEG quality
+
+// Card hooks for the cover (preview box + page image ID update), set by
+// renderCard so Fill This Post can run the cover step too.
+let coverHooks = { previewEl: null, onUploaded: null };
+
+// Core cover step. skipIfSet: leave an existing featured image alone (used by
+// Fill This Post on every site, and by the Get Cover button on RRM, where the
+// cover is only the post's Picture). Returns { status: 'done'|'skipped'|'failed', detail }.
+async function runCover(tab, { previewEl, onUploaded, setLabel = () => {}, skipIfSet }) {
+  try {
+    if (skipIfSet) {
+      const [probe] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, world: 'MAIN',
+        func: () => {
+          const tid = document.getElementById('_thumbnail_id');
+          const v = tid ? parseInt(tid.value, 10) : NaN;
+          return Number.isFinite(v) && v > 0 ? v : 0;
+        }
+      });
+      const existing = probe && probe.result;
+      if (existing) {
+        if (previewEl) {
+          previewEl.innerHTML = `<div class="cap">This guide already has a Picture (image ID <strong>${existing}</strong>) — left as is. Remove it in WordPress first to replace it.</div>`;
+          previewEl.classList.add('show');
+        }
+        return { status: 'skipped', detail: 'post already has a picture — left as is' };
+      }
+    }
+
+    setLabel('Downloading PDF…');
+    const bytes = await fetchPdfBytes(parsed.pdfUrl);
+
+    setLabel('Rendering cover…');
+    const jpegDataUrl = await renderFirstPageJpeg(bytes, COVER_WIDTH, COVER_QUALITY);
+
+    // Show the cover preview so they can eyeball it.
+    if (previewEl) {
+      previewEl.innerHTML = `<img src="${jpegDataUrl}" alt="PDF cover preview"><div class="cap">Uploading…</div>`;
+      previewEl.classList.add('show');
+    }
+
+    setLabel('Uploading cover…');
+    const filename = sanitizeTitleToSlug(parsed.title) + '-cover.jpg';
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: rrmUploadCoverAndSetFeatured,
+      args: [jpegDataUrl, filename, true]
+    });
+    const r = frame && frame.result;
+    if (!r || !r.ok) throw new Error((r && r.error) || 'Upload failed (no response from the WP tab).');
+
+    if (onUploaded) onUploaded({ id: r.id, url: r.url });
+    if (previewEl) {
+      const feat = r.featuredSet ? 'featured image set' : 'uploaded (set featured manually)';
+      previewEl.querySelector('.cap').innerHTML =
+        `Image ID <strong>${r.id}</strong> — ${feat}.${r.url ? ` <a href="${escapeHtml(r.url)}" target="_blank" style="color:#38bdf8">view</a>` : ''}`;
+    }
+    return r.featuredSet
+      ? { status: 'done', detail: `cover uploaded #${r.id}` }
+      : { status: 'failed', detail: `uploaded #${r.id} — set it as the Picture by hand` };
+  } catch (e) {
+    console.error('[RRM Guide Helper] Cover image failed:', e);
+    if (previewEl && previewEl.querySelector('.cap')) previewEl.querySelector('.cap').textContent = `Cover failed: ${e.message}`;
+    return { status: 'failed', detail: e.message };
+  }
+}
+
+// "Get Cover → Upload + Set Featured" button — manual run / retry.
+async function getCoverImage({ btn, previewEl, onUploaded }) {
+  if (!parsed || !parsed.pdfUrl) { alert('No PDF link found in the email. Extract an email with a Link first.'); return; }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !tab.id || !canFill) {
+    alert(`Open the New Post (or New Page) editor on ${selectedSite.host} first — the cover uploads to that site and sets its featured image.`);
+    return;
+  }
+
+  const orig = btn.textContent;
+  const setLabel = (t) => { btn.textContent = t; };
+  btn.disabled = true; btn.classList.add('busy');
+  try {
+    const r = await runCover(tab, { previewEl, onUploaded, setLabel, skipIfSet: !!selectedSite.rrmGuide });
+    if (r.status === 'failed') {
+      alert(`Cover image failed:\n${r.detail}\n\nTip: make sure you're logged into ${selectedSite.host} and on the New Post / Page editor.`);
+      setLabel(orig);
+      return;
+    }
+    const done = r.status === 'skipped' ? 'Already has a picture' : 'Cover set ✓';
+    setLabel(done);
+    setTimeout(() => { if (btn.textContent === done) setLabel(orig); }, 3500);
+  } finally {
+    btn.disabled = false; btn.classList.remove('busy');
+  }
+}
+
+// Fetch the PDF. The S3 bucket sends no CORS headers, but the extension's
+// host_permissions for the bucket let this fetch through from the panel.
+async function fetchPdfBytes(url) {
+  let resp;
+  try { resp = await fetch(url); }
+  catch (e) { throw new Error(`Could not reach the PDF. The bucket host may be outside the extension's permissions (${new URL(url).host}).`); }
+  if (!resp.ok) throw new Error(`PDF download failed (HTTP ${resp.status}).`);
+  const buf = await resp.arrayBuffer();
+  if (!buf || buf.byteLength < 5) throw new Error('Downloaded file was empty.');
+  // Sanity: must start with %PDF
+  const head = new Uint8Array(buf.slice(0, 5));
+  if (!(head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46)) {
+    throw new Error('That link is not a PDF (no %PDF header).');
+  }
+  return buf;
+}
+
+// Render page 1 to a JPEG data URL using the bundled PDF.js.
+async function renderFirstPageJpeg(arrayBuffer, targetWidth, quality) {
+  if (typeof pdfjsLib === 'undefined') throw new Error('PDF library (pdf.min.js) did not load.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('pdf.worker.min.js');
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  try {
+    const page = await pdf.getPage(1);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(targetWidth / base.width, 3);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    // White background so transparent PDFs don't render black under JPEG.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    try { pdf.destroy(); } catch {}
+  }
+}
+
+// Runs in the WordPress tab's MAIN world (page context): reads WP's own media
+// upload nonce, uploads the JPEG to the Media Library via async-upload.php
+// (same login cookie, no credentials needed), then sets it as featured image.
+// Must be fully self-contained — no outer references — because it is serialized.
+async function rrmUploadCoverAndSetFeatured(jpegDataUrl, filename, alsoSetFeatured) {
+  try {
+    const s = window._wpPluploadSettings;
+    if (!s || !s.defaults || !s.defaults.multipart_params) {
+      return { ok: false, error: 'WP media uploader not initialized on this page (open a New Post / Page editor).' };
+    }
+    const uploadUrl = s.defaults.url || window.ajaxurl;
+    const params = Object.assign({}, s.defaults.multipart_params);
+    if (!params.action) params.action = 'upload-attachment';
+
+    const blob = await (await fetch(jpegDataUrl)).blob();
+    const doUpload = () => {
+      const fd = new FormData();
+      for (const k in params) fd.append(k, params[k]);
+      fd.append('name', filename);
+      fd.append('async-upload', blob, filename);
+      return fetch(uploadUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
+    };
+
+    // Retry on rate-limit / temporary-unavailable (Wordfence, host WAF) —
+    // same as the Video helper. Honor Retry-After, else back off 3s, 6s, 9s.
+    let resp;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      resp = await doUpload();
+      if (resp.status !== 429 && resp.status !== 503) break;
+      if (attempt === 4) break;
+      let waitMs = 3000 * attempt;
+      const ra = parseInt(resp.headers.get('retry-after'), 10);
+      if (Number.isFinite(ra)) waitMs = Math.min(Math.max(ra, 1) * 1000, 20000);
+      await new Promise(r => setTimeout(r, waitMs));
+    }
+    const text = await resp.text();
+    let json;
+    try { json = JSON.parse(text); }
+    catch (e) {
+      if (resp.status === 429 || resp.status === 503) {
+        return { ok: false, error: `The site is rate-limiting uploads (HTTP ${resp.status}) — wait a minute, then click Get Cover again.` };
+      }
+      return { ok: false, error: `Upload returned non-JSON (HTTP ${resp.status}) — are you still logged in?` };
+    }
+    if (!json || !json.success || !json.data || !json.data.id) {
+      const msg = json && json.data && (json.data.message || json.data) ? (json.data.message || JSON.stringify(json.data)) : 'unknown error';
+      return { ok: false, error: `Media upload rejected: ${msg}` };
+    }
+    const id = json.data.id;
+    const url = json.data.url || (json.data.attachment && json.data.attachment.url) || '';
+
+    let featuredSet = false;
+    if (alsoSetFeatured) {
+      // Preferred: WP's own helper sets the hidden input AND refreshes the box.
+      if (window.wp && wp.media && wp.media.featuredImage && typeof wp.media.featuredImage.set === 'function') {
+        try { wp.media.featuredImage.set(id); featuredSet = true; } catch (e) {}
+      }
+      if (!featuredSet) {
+        const tid = document.getElementById('_thumbnail_id');
+        if (tid) { tid.value = String(id); featuredSet = true; }
+      }
+    }
+    return { ok: true, id, url, featuredSet };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
   }
 }
 
@@ -444,7 +877,7 @@ extractBtn.addEventListener('click', () => {
   if (!text.trim()) { errMsg.textContent = 'Paste the marketing guide email first.'; return; }
   const g = parseGuide(text);
   if (!g) { errMsg.textContent = 'Could not find a Title in the email. Make sure "Title:" is present.'; parsed = null; }
-  else parsed = g;
+  else { parsed = g; imageIdValue = ''; applyDetectedTopic(); }  // new guide → new image, start blank
   renderCard();
 });
 

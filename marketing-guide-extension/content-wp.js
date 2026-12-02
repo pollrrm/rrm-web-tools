@@ -8,8 +8,36 @@
 // Distinct message types so this never collides with the Video / Blog / Training
 // helpers even though all inject content scripts on the same WP pages.
 
+// Picture: when payload.hasPicture, the progress panel stays open with a
+// "Picture" step until the side panel uploads the PDF cover and sends
+// RRM_GUIDE_PICTURE_RESULT.
+let pendingPicture = null; // { ui, timer } while waiting for the cover result
+
+function awaitPictureStep(ui) {
+  ui.update('picture', 'running', 'getting the PDF cover…');
+  if (pendingPicture) clearTimeout(pendingPicture.timer);
+  pendingPicture = {
+    ui,
+    timer: setTimeout(() => finishPictureStep({ status: 'failed', detail: 'no result — use Get Cover in the side panel' }), 120000)
+  };
+}
+
+function finishPictureStep(r) {
+  if (!pendingPicture) return;
+  const { ui, timer } = pendingPicture;
+  clearTimeout(timer);
+  pendingPicture = null;
+  ui.update('picture', (r && r.status) || 'failed', (r && r.detail) || null);
+  ui.finish(ui.allDone());
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.payload) return;
+  if (msg.type === 'RRM_GUIDE_PICTURE_RESULT') {
+    finishPictureStep(msg.payload);
+    sendResponse({ ok: true });
+    return;
+  }
   if (msg.type === 'RRM_GUIDE_FILL_POST') {
     fillPost(msg.payload).then((s) => sendResponse({ ok: true, status: s }))
       .catch((err) => { console.error('[RRM Guide Helper] fillPost failed:', err); sendResponse({ ok: false, error: String(err) }); });
@@ -22,8 +50,123 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+// ---- RRM Marketing Guides post type (post_type=rrm_guide) ----
+// Industries term (#rrm_industrychecklist, flat Funeral / Cemetery) instead of
+// categories, and the PDF goes in the "Guide download → PDF address" box. The
+// download page + request form come from the template. Excerpt + Yoast untouched.
+function isRrmGuidePage() {
+  if (document.body && document.body.classList.contains('post-type-rrm_guide')) return true;
+  return new URLSearchParams(location.search).get('post_type') === 'rrm_guide';
+}
+
+// Finds the "PDF address" input. Tries likely ids, then the input in the
+// postbox headed "Guide download", then any input labelled "PDF address".
+function findGuidePdfInput() {
+  for (const id of ['rrmw-pdf', 'rrmw-guide-pdf', 'rrmw-pdf-url', 'rrmw-guide-url', 'rrmw-download']) {
+    const el = document.getElementById(id);
+    if (el) return el;
+  }
+  const textInput = 'input[type="url"], input[type="text"], input:not([type])';
+  for (const box of document.querySelectorAll('#poststuff .postbox')) {
+    const head = box.querySelector('.hndle, h2, h3');
+    if (head && /guide\s+download/i.test(head.textContent || '')) {
+      const el = box.querySelector(textInput);
+      if (el) return el;
+    }
+  }
+  for (const el of document.querySelectorAll(textInput.split(', ').map(s => `#poststuff ${s}`).join(', '))) {
+    const lbl = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    const near = (lbl && lbl.textContent) || (el.closest('p, div, td') || {}).textContent || '';
+    if (/pdf\s+address/i.test(near)) return el;
+  }
+  return null;
+}
+
+function tickIndustry(name) {
+  const want = String(name || '').trim().toLowerCase();
+  const labels = document.querySelectorAll('#rrm_industrychecklist label');
+  for (const lbl of labels) {
+    if (lbl.textContent.trim().toLowerCase() === want) {
+      const cb = lbl.querySelector('input[type="checkbox"]');
+      if (cb) { tickCheckbox(cb); return cb.checked; }
+    }
+  }
+  console.warn(`[RRM Guide Helper] Industry "${name}" not found. Available:`, [...labels].map(l => l.textContent.trim()));
+  return false;
+}
+
+async function fillRrmGuide(p) {
+  const ui = createProgressUI('RRM Guide Helper — Filling guide…');
+  ui.addStep('title', 'Title');
+  if (p.author)  ui.addStep('author',   'Author');
+  ui.addStep('industry', `Industry: ${p.industry}`);
+  if (p.pdfUrl)  ui.addStep('pdf',      'Guide download (PDF address)');
+  if (p.content) ui.addStep('content',  'Content');
+  if (p.hasPicture) ui.addStep('picture', 'Picture (PDF cover)');
+
+  try {
+    ui.update('title', 'running', 'waiting for editor');
+    await waitFor(() => document.getElementById('title'), { timeout: 15000 });
+  } catch {
+    ui.update('title', 'failed', 'not on a post page');
+    ui.finish(false);
+    return { error: 'not-on-post-page' };
+  }
+  // Guard: a normal Blog post on RRM has no Industries box — stop before
+  // touching anything rather than half-fill the wrong screen.
+  if (!isRrmGuidePage() && !document.getElementById('rrm_industrychecklist')) {
+    ui.update('title', 'failed', 'this isn\'t the Marketing Guides editor — open Marketing Guides → Add Marketing Guide');
+    ui.finish(false);
+    return { error: 'not-rrm-guide' };
+  }
+
+  const titleEl = document.getElementById('title');
+  if (p.title) {
+    setNativeValue(titleEl, p.title);
+    titleEl.focus(); titleEl.blur();
+    ui.update('title', 'done');
+  } else {
+    ui.update('title', 'skipped');
+  }
+
+  if (p.author) {
+    ui.update('author', 'running', 'waiting for dropdown');
+    const a = await setAuthor(p.author);
+    if (a.ok) ui.update('author', 'done'); // RRM lists "Welton Hong (email)" — partial match expected
+    else if (a.reason === 'no-dropdown') ui.update('author', 'failed', 'enable Author in Screen Options');
+    else ui.update('author', 'failed', `"${p.author}" not in list — see console`);
+  }
+
+  ui.update('industry', 'running');
+  const indOk = tickIndustry(p.industry);
+  ui.update('industry', indOk ? 'done' : 'failed', indOk ? null : `"${p.industry}" not in the Industries box`);
+
+  if (p.pdfUrl) {
+    ui.update('pdf', 'running');
+    const input = findGuidePdfInput();
+    if (input) {
+      setNativeValue(input, p.pdfUrl);
+      ui.update('pdf', 'done');
+    } else {
+      console.warn('[RRM Guide Helper] Guide download PDF address field not found.');
+      ui.update('pdf', 'failed', 'PDF address box not found — paste the link by hand');
+    }
+  }
+
+  if (p.content) {
+    ui.update('content', 'running');
+    await fillContent(p.content);
+    ui.update('content', 'done');
+  }
+
+  if (p.hasPicture) awaitPictureStep(ui);
+  else ui.finish(ui.allDone());
+  return {};
+}
+
 // ---- POST fill ----
 async function fillPost(p) {
+  if (p.rrmGuide) return fillRrmGuide(p);
   // p.categoryPaths is an array of paths, each path an array of category names.
   const paths = Array.isArray(p.categoryPaths) && p.categoryPaths.length
     ? p.categoryPaths
@@ -38,6 +181,7 @@ async function fillPost(p) {
   if (p.primaryCategory) ui.addStep('primary', `Primary: ${p.primaryCategory}`);
   if (p.pdfUrl)          ui.addStep('acf',     'PDF URL (ACF meta box)');
   if (p.content)         ui.addStep('content', 'Content');
+  if (p.hasPicture)      ui.addStep('picture', 'Picture (PDF cover)');
 
   try {
     ui.update('title', 'running', 'waiting for editor');
@@ -111,8 +255,8 @@ async function fillPost(p) {
     ui.update('content', 'done');
   }
 
-  const allOk = ui.allDone();
-  ui.finish(allOk);
+  if (p.hasPicture) awaitPictureStep(ui);
+  else ui.finish(ui.allDone());
   return { checked: allChecked, failed: allFailed };
 }
 
