@@ -570,14 +570,18 @@ function extractTriplets(sectionText) {
     const titleM = probe.match(/^video title\s*:\s*(.+)$/i);
     if (titleM) { commit(); pendingTitle = titleM[1].trim(); continue; }
 
-    // The URL may be bare or wrapped as [label](url) after a rich paste.
+    // The URL may be bare or wrapped as [label](url) after a rich paste. Read the
+    // href from the RAW line, never the demarked one: demark()'s italic rule eats
+    // paired underscores, so a YouTube id like i_E_lKsFKr8 becomes iElKsFKr8 and
+    // silently breaks. Use `probe` only to DETECT that this is the video-link line.
     const linkMd = trimmed.match(/^\**\s*video link\s*:?\**\s*:?\s*\[[^\]]*\]\(([^)]+)\)/i);
-    const linkM = linkMd || probe.match(/^video link\s*:\s*(\S+)/i);
-    if (linkM) {
+    const isLinkLine = linkMd || /^video link\s*:/i.test(probe);
+    if (isLinkLine) {
       // A markdown link's visible label can differ from its href; prefer
       // whichever side actually contains a usable YouTube ID.
-      const href = linkM[1].trim();
-      pendingLink = extractYouTubeId(href) ? href : (probe.match(/(https?:\/\/\S+)/i)?.[1] || href);
+      const bare = trimmed.replace(/^\**\s*video link\s*:?\**\s*:?\s*/i, '').trim();
+      const href = linkMd ? linkMd[1].trim() : bare;
+      pendingLink = extractYouTubeId(href) ? href : (trimmed.match(/(https?:\/\/\S+)/i)?.[1] || href);
       collectingContent = false;
       continue;
     }
