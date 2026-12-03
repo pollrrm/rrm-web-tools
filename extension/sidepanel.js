@@ -602,6 +602,82 @@ function extractTriplets(sectionText) {
   return items;
 }
 
+// Pull the first "Video Link:" href out of a section, reading from the RAW line
+// so paired underscores in the YouTube id survive (same reason as extractTriplets).
+function firstVideoLink(sectionText) {
+  for (const raw of sectionText.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    const probe = demark(raw).trim();
+    const linkMd = trimmed.match(/^\**\s*video link\s*:?\**\s*:?\s*\[[^\]]*\]\(([^)]+)\)/i);
+    if (linkMd || /^video link\s*:/i.test(probe)) {
+      const bare = trimmed.replace(/^\**\s*video link\s*:?\**\s*:?\s*/i, '').trim();
+      const href = linkMd ? linkMd[1].trim() : bare;
+      return extractYouTubeId(href) ? href : (trimmed.match(/(https?:\/\/\S+)/i)?.[1] || href);
+    }
+  }
+  return null;
+}
+
+// Extract the single shared Date / Video Title / Content that a "general" block
+// carries once at the bottom. Mirrors extractTriplets' content handling (keeps
+// raw lines so bullets/bold survive; stops content at the next label). Returns
+// null when there's no title to share.
+function sharedMeta(text) {
+  const lines = text.split(/\r?\n/);
+  let date = null, title = null, collecting = false;
+  const contentLines = [];
+  const labelRe = /^(industry|destination link|content link|date of posting|video title|video link|content)\s*:/i;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const probe = demark(raw).trim();
+    const dateM = probe.match(/^date of posting\s*:\s*(.+)$/i);
+    if (dateM) { if (date === null) date = dateM[1].trim(); collecting = false; continue; }
+    const titleM = probe.match(/^video title\s*:\s*(.+)$/i);
+    if (titleM) { if (title === null) title = titleM[1].trim(); collecting = false; continue; }
+    const contentM = probe.match(/^content\s*:\s*(.*)$/i);
+    if (contentM) {
+      collecting = true;
+      const rawTail = trimmed.replace(/^\**\s*content\s*:?\**\s*:?\s*/i, '');
+      if (rawTail) contentLines.push(rawTail);
+      continue;
+    }
+    if (labelRe.test(probe)) { collecting = false; continue; }
+    if (collecting) contentLines.push(raw);
+  }
+  if (!title) return null;
+  return { date, title, content: stripHashtags(contentLines.join('\n')) };
+}
+
+// A "general / all-niches" block lists several niche headers, each with just a
+// Destination Link + Video Link (a DIFFERENT video per niche), then ONE shared
+// Date / Video Title / Content at the bottom. Detect that shape and return one
+// section (single triplet) per niche, all sharing the metadata but each keeping
+// its own link. Returns null when the text isn't a stacked block so the normal
+// per-niche path runs untouched.
+function expandStackedGeneral(text, sections) {
+  // Signature: 2+ niche sections carry a Video Link, but there's only one (or no)
+  // Video Title in the whole paste. A normal multi-video email has one title per
+  // video, so this never fires for it.
+  const titleCount = (text.match(/^[ \t]*\**[ \t]*video title[ \t]*:/gim) || []).length;
+  const links = sections.map(sec => firstVideoLink(sec.text));
+  const linkCount = links.filter(Boolean).length;
+  if (linkCount < 2 || titleCount > 1) return null;
+
+  const shared = sharedMeta(text);
+  if (!shared) return null;
+
+  const out = [];
+  sections.forEach((sec, i) => {
+    if (!links[i]) return;
+    out.push({
+      industry: sec.industry,
+      destinationUrl: sec.destinationUrl,
+      triplets: [{ date: shared.date, title: shared.title, link: links[i], content: shared.content }]
+    });
+  });
+  return out.length ? out : null;
+}
+
 // ---- UI rendering ----
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({
@@ -1123,6 +1199,10 @@ document.getElementById('extractBtn').addEventListener('click', () => {
     return;
   }
   const sections = splitIntoSections(text);
-  parsedSections = sections.map(s => ({ ...s, triplets: extractTriplets(s.text) }));
+  // "General / all-niches" emails stack several niche links under one shared
+  // title/content block; expand those into one card per niche. Everything else
+  // goes through the normal per-section path.
+  parsedSections = expandStackedGeneral(text, sections)
+    || sections.map(s => ({ ...s, triplets: extractTriplets(s.text) }));
   renderCards();
 });
