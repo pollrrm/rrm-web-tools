@@ -20,7 +20,7 @@
   .status-line.ok { border-color: #2d7a3e; color: #6cd17b; }
   .status-line.warn { border-color: #c08a3e; color: #ffb04d; }
 
-  textarea, input[type="text"], input[type="url"], input[type="date"], input[type="datetime-local"], input[type="number"] {
+  textarea, input[type="text"], input[type="url"], input[type="number"] {
     width: 100%; padding: 8px 10px; background: #0f1115; border: 1px solid #2a2f3a;
     border-radius: 6px; color: #e6e6e6; font-size: 12px; font-family: inherit;
   }
@@ -44,7 +44,6 @@
     font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #8a93a3; margin: 0 0 10px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
   }
-  .draft-chip { background: #3a2f10; color: #ffb04d; font-size: 9px; padding: 1px 6px; border-radius: 8px; letter-spacing: .3px; }
 
   label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: #8a93a3; margin: 10px 0 4px; }
   label:first-of-type { margin-top: 0; }
@@ -60,6 +59,7 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .colbox { border: 1px solid #2a2f3a; border-radius: 6px; padding: 4px 10px 10px; margin-top: 10px; background: #0f1115; }
   .colbox .col-title { font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: #7dd3fc; font-weight: 700; margin: 10px 0 0; }
+  .warnbox { border: 1px solid #c08a3e; background: #2a2010; color: #ffb04d; border-radius: 6px; padding: 8px 10px; margin-top: 10px; font-size: 11px; }
 
   .out-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .copy-btn {
@@ -69,10 +69,11 @@
   .copy-btn:hover { background: #353b48; color: #fff; }
   .copy-btn.copied { background: #2d7a3e; color: #fff; }
   pre {
-    margin: 8px 0 0; padding: 8px; white-space: pre-wrap; word-break: break-word; max-height: 200px;
+    margin: 8px 0 0; padding: 8px; white-space: pre-wrap; word-break: break-word; max-height: 220px;
     overflow-y: auto; background: #0f1115; border: 1px solid #2a2f3a; border-radius: 4px;
     font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 10px; line-height: 1.5; color: #e6e6e6;
   }
+  pre.not-ready { color: #ffb04d; border-color: #c08a3e; font-size: 11px; }
   details { margin-top: 12px; }
   details summary { cursor: pointer; color: #38bdf8; font-size: 11px; font-weight: 600; }
   details ol { color: #b8bdc8; font-size: 11px; line-height: 1.6; padding-left: 18px; margin: 8px 0 0; }
@@ -88,7 +89,7 @@
 <body>
 
 <h1>RRM Promo Helper <span class="scope" id="scope">—</span></h1>
-<p class="subtitle">Paste the promo email (Outlook rich-text paste works), click <strong>Parse</strong>, add the Media image ID(s), then Copy the row or Fill the homepage.</p>
+<p class="subtitle">Paste the promo email, click <strong>Parse</strong>, review the fields, then <strong>Copy</strong> the HTML or <strong>Fill</strong> a new Promo (Promo Scheduler plugin).</p>
 
 <div id="tabStatus" class="status-line">Checking active tab…</div>
 
@@ -100,33 +101,50 @@
 </div>
 
 <div class="card">
-  <h2>Homepage slot</h2>
+  <h2>Promo post</h2>
+
+  <label>Staff label <span class="hint">(the post Title — not shown on the site; blank = from the promo title)</span></label>
+  <input type="text" id="p_label" placeholder="Home · LinkedIn referral network workshop">
+
+  <div class="grid2">
+    <div>
+      <label>Promo group</label>
+      <input type="text" id="p_group" placeholder="Home workshop">
+    </div>
+    <div>
+      <label>&nbsp;</label>
+      <span style="font-size:11px;color:#8a93a3;">Now in LA: <strong id="etNowLabel" style="color:#7dd3fc;">…</strong></span>
+    </div>
+  </div>
+
+  <div class="grid2" style="margin-top:4px;">
+    <div>
+      <label>Schedule — Starts <span class="hint">(Pacific)</span></label>
+      <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" id="f_start" placeholder="MM/DD/YYYY 00:00:00">
+    </div>
+    <div>
+      <label>Schedule — Ends <span class="hint">(Pacific)</span></label>
+      <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" id="f_end" placeholder="MM/DD/YYYY 23:59:59">
+    </div>
+  </div>
+  <p style="font-size:11px;color:#6a7180;margin:8px 0 0;">Leave a date blank to start immediately / never auto-expire. Fill tries to set these in the plugin's Schedule box; if it can't, it tells you the values to type in.</p>
+
+  <h2 style="margin-top:14px;">Promo content</h2>
   <div class="tmpl-tabs">
-    <div class="tmpl-tab active" data-slot="solo1">Solo Promo</div>
-    <div class="tmpl-tab" data-slot="solo2">Solo Promo 2</div>
-    <div class="tmpl-tab" data-slot="dual">Dual Promo</div>
+    <div class="tmpl-tab active" data-kind="single">Solo (1 workshop)</div>
+    <div class="tmpl-tab" data-kind="dual">Dual (2 workshops)</div>
   </div>
 
-  <!-- shared schedule (Eastern time, to the second) — stacked so the full
-       date+time value fits in the narrow side panel -->
-  <div style="margin-top:12px;">
-    <label>Start <span class="hint">(Pacific / LA)</span></label>
-    <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" id="f_start" placeholder="MM/DD/YYYY 00:00:00">
-    <label>End <span class="hint">(Pacific / LA)</span></label>
-    <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" id="f_end" placeholder="MM/DD/YYYY 23:59:59">
-  </div>
-  <p style="font-size:11px;color:#6a7180;margin:8px 0 0;">Pacific / Los Angeles (the site's timezone). Format: <strong>MM/DD/YYYY hh:mm:ss</strong> (24-hour). Keep the times at 00:00:00 &rarr; 23:59:59 for whole-day scheduling &mdash; just change the dates.</p>
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
-    <span style="font-size:11px;color:#8a93a3;">Now in LA: <strong id="etNowLabel" style="color:#7dd3fc;">&hellip;</strong></span>
-    <button class="copy-btn" id="testWindowBtn" type="button" title="Set the window to LA now (−2 min) through +1 hour so it shows immediately with time to paste, save, and clear cache">Test: show now (1 hr)</button>
-  </div>
+  <div id="dualWarn" class="warnbox hidden">⚠ Dual markup is approximate — compare the generated HTML with a known-good dual promo before publishing.</div>
 
-  <!-- SINGLE -->
+  <!-- SOLO -->
   <div id="singleFields">
-    <label>Title</label>
-    <input type="text" id="s_title" placeholder="Get More At-Need Calls with Google LSAs">
-    <label>Date line <span class="hint">(the separator text)</span></label>
-    <input type="text" id="s_dateline" placeholder="Tuesday, Aug. 11, at 2 p.m. Eastern">
+    <label>Title <span class="hint">(h3 on the card)</span></label>
+    <input type="text" id="s_title" placeholder="Who Sends You Families? …">
+    <label>Date line <span class="hint">(human text inside &lt;time&gt;)</span></label>
+    <input type="text" id="s_dateline" placeholder="Tuesday, Jan. 12, at 2 p.m. Eastern">
+    <label>Event date/time <span class="hint">(machine &lt;time datetime&gt; — confirm it)</span></label>
+    <input type="text" id="s_datetime" placeholder="2027-01-12T14:00-05:00">
     <label>Short description</label>
     <textarea id="s_desc" style="min-height:70px;"></textarea>
     <div class="grid2">
@@ -135,12 +153,26 @@
         <input type="text" id="s_cta" placeholder="Save My Spot">
       </div>
       <div>
-        <label>Image ID <span class="hint">(Media Library)</span></label>
-        <input type="number" id="s_img" placeholder="14096">
+        <label>Speaker name <span class="hint">(caption, optional)</span></label>
+        <input type="text" id="s_name" placeholder="Welton Hong">
       </div>
     </div>
-    <label>Link <span class="hint">(image + button)</span></label>
+    <label>Link <span class="hint">(button + image)</span></label>
     <input type="url" id="s_link" placeholder="https://get.ringringmarketing.com/…">
+    <label>Image URL <span class="hint">(src — already in the Media Library)</span></label>
+    <input type="url" id="s_img" placeholder="https://www.ringringmarketing.com/wp-content/uploads/…jpg">
+    <div class="grid2">
+      <div>
+        <label>Image width</label>
+        <input type="number" id="s_imgw" placeholder="500">
+      </div>
+      <div>
+        <label>Image height</label>
+        <input type="number" id="s_imgh" placeholder="514">
+      </div>
+    </div>
+    <label>Eyebrow <span class="hint">(small line above the title)</span></label>
+    <input type="text" id="s_eyebrow" placeholder="Next Workshop · Free Event">
   </div>
 
   <!-- DUAL -->
@@ -149,61 +181,45 @@
     <input type="text" id="d_headline" placeholder="Show Up Sooner. Start More Conversations.">
     <label>Body <span class="hint">(shared)</span></label>
     <textarea id="d_body" style="min-height:70px;"></textarea>
+    <label>Eyebrow</label>
+    <input type="text" id="d_eyebrow" placeholder="Next Workshop · Free Event">
     <div class="colbox">
-      <p class="col-title">Left column</p>
-      <div class="grid2">
-        <div>
-          <label>CTA text</label>
-          <input type="text" id="d1_cta" placeholder="FH WORKSHOP">
-        </div>
-        <div>
-          <label>Image ID</label>
-          <input type="number" id="d1_img" placeholder="14096">
-        </div>
-      </div>
+      <p class="col-title">Left workshop</p>
+      <label>CTA text</label>
+      <input type="text" id="d1_cta" placeholder="Funeral Home Workshop">
       <label>Link</label>
       <input type="url" id="d1_link" placeholder="https://get.ringringmarketing.com/…">
+      <label>Image URL</label>
+      <input type="url" id="d1_img" placeholder="https://…/image-1.webp">
     </div>
     <div class="colbox">
-      <p class="col-title">Right column</p>
-      <div class="grid2">
-        <div>
-          <label>CTA text</label>
-          <input type="text" id="d2_cta" placeholder="CEM WORKSHOP">
-        </div>
-        <div>
-          <label>Image ID</label>
-          <input type="number" id="d2_img" placeholder="14097">
-        </div>
-      </div>
+      <p class="col-title">Right workshop</p>
+      <label>CTA text</label>
+      <input type="text" id="d2_cta" placeholder="Cemetery Workshop">
       <label>Link</label>
       <input type="url" id="d2_link" placeholder="https://cem.ringringmarketing.com/…">
+      <label>Image URL</label>
+      <input type="url" id="d2_img" placeholder="https://…/image-2.webp">
     </div>
   </div>
 </div>
 
 <div class="card">
-  <h2 class="out-head"><span>Schedule class only</span> <button class="copy-btn" id="copyClass">Copy</button></h2>
-  <p style="font-size:11px;color:#8a93a3;margin:0 0 8px;">For hand-editing a row: paste this into the row's <strong>Extra class name</strong> (Row settings &rarr; General) in WPBakery. Uses the Start/End above &mdash; the row still needs the one-time scheduler snippet installed.</p>
-  <pre id="classOut" style="min-height:auto;">&mdash;</pre>
-</div>
-
-<div class="card">
-  <h2 class="out-head"><span>WPBakery row</span> <button class="copy-btn" id="copyRow">Copy</button></h2>
-  <pre id="rowOut">—</pre>
-  <button class="secondary" id="fillBtn" disabled>Fill the homepage (Classic Mode)</button>
+  <h2 class="out-head"><span>Promo HTML</span> <button class="copy-btn" id="copyHtml">Copy</button></h2>
+  <p style="font-size:11px;color:#8a93a3;margin:0 0 8px;">Goes in the Promo's content box in <strong>Code</strong> view. <strong>Fill</strong> does this for you on an open Promo editor.</p>
+  <pre id="htmlOut">—</pre>
+  <button class="secondary" id="fillBtn" disabled>Fill the Promo (Title + Content + group + schedule)</button>
   <div class="err" id="fillMsg"></div>
 </div>
 
 <details>
-  <summary>One-time setup: the scheduler snippet (paste once per site)</summary>
+  <summary>How the new Promo flow works</summary>
   <ol>
-    <li>On the homepage, add a WPBakery <strong>Raw HTML</strong> element (bottom of the page is fine) and paste the snippet below. Save once — you never touch it again.</li>
-    <li>It reads each promo row's <code>rrmS…</code>/<code>rrmE…</code> date classes and shows the row only inside that Eastern window (default-hidden, so no flash).</li>
-    <li>Then paste your promo row over the existing "Solo Promo" row and Update. Clear the cache once after updating.</li>
+    <li>On RRM/SCMM, go to <strong>Promos → Add New</strong> (or Duplicate an existing promo and edit it).</li>
+    <li>Click <strong>Fill</strong> here: it sets the <strong>Title</strong> (staff label), pastes the HTML into the content box (<strong>Code</strong> view), ticks the <strong>Promo group</strong>, and tries to set the <strong>Schedule</strong> Starts/Ends.</li>
+    <li>Review everything, set anything it flags by hand, then <strong>Publish</strong> and <strong>Clear Cache</strong> on the promo row.</li>
+    <li>The group's shortcode (e.g. <code>[rrm_promo group="home-workshop"]</code>) already sits on the page, so a published promo appears automatically during its window.</li>
   </ol>
-  <div class="out-head" style="margin-top:8px;"><span style="font-size:10px;color:#8a93a3;text-transform:uppercase;letter-spacing:.4px;">Scheduler</span> <button class="copy-btn" id="copySched">Copy</button></div>
-  <pre id="schedOut">—</pre>
 </details>
 
 <script src="sidepanel.js"></script>

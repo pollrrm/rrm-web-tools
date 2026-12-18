@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "RRM Promo Helper",
-  "version": "0.1.0",
-  "description": "Side-panel helper for posting homepage promos on RRM & SCMM. Paste the promo email → parse → get the real WPBakery row (fields + both link encodings + date-based auto show/hide) to copy, or auto-fill it on the homepage. Independent of the RRM Training / Blog / Video helpers.",
+  "version": "0.2.0",
+  "description": "Side-panel helper for the RRM & SCMM Promo Scheduler plugin. Paste the promo email → parse → get the house wsp-solo / wsp-dual HTML to copy, or auto-fill a new Promo post (Title, Content, Promo group, Schedule). Independent of the RRM Training / Blog / Video helpers.",
   "permissions": ["storage", "sidePanel", "tabs"],
   "host_permissions": [
     "https://www.ringringmarketing.com/*",
@@ -36,8 +36,12 @@
       "matches": [
         "https://www.ringringmarketing.com/wp-admin/post.php*",
         "https://ringringmarketing.com/wp-admin/post.php*",
+        "https://www.ringringmarketing.com/wp-admin/post-new.php*",
+        "https://ringringmarketing.com/wp-admin/post-new.php*",
         "https://www.seniorcaremarketingmax.com/wp-admin/post.php*",
-        "https://seniorcaremarketingmax.com/wp-admin/post.php*"
+        "https://seniorcaremarketingmax.com/wp-admin/post.php*",
+        "https://www.seniorcaremarketingmax.com/wp-admin/post-new.php*",
+        "https://seniorcaremarketingmax.com/wp-admin/post-new.php*"
       ],
       "js": ["content-wp.js"],
       "run_at": "document_idle"

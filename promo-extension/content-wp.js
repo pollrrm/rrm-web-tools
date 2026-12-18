@@ -1,11 +1,16 @@
-// RRM Promo Helper — runs on the RRM / SCMM page editor (wp-admin/post.php).
-// Listens for RRM_PROMO_FILL from the side panel and replaces ONLY the promo
-// row (matched by row_title="…") inside the #content shortcode source, leaving
-// the rest of the homepage untouched. Works in Classic Mode, where #content
-// holds the raw WPBakery shortcodes.
+// RRM Promo Helper — runs on the RRM / SCMM post editor (wp-admin/post.php and
+// post-new.php). Listens for RRM_PROMO_FILL from the side panel and fills a
+// "Promo Scheduler" promo post:
+//   • Title  → the staff label (#title)
+//   • Content → the house wsp-solo / wsp-dual HTML, via the classic editor's
+//     Code (Text) view (#content)
+//   • Promo group → ticks the matching taxonomy term (best-effort, by name)
+//   • Schedule → sets the Starts / Ends fields near those labels (best-effort)
 //
-// Distinct message type so it never collides with the Training / Blog / Video
-// helpers that may also inject on these pages.
+// Title + Content are reliable (standard WP ids). Group + Schedule are located
+// by their on-screen labels, so anything not found is reported back as "set by
+// hand" rather than guessed. Distinct message type so it never collides with the
+// Training / Blog / Video helpers.
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'RRM_PROMO_FILL' || !msg.payload) return;
@@ -25,56 +30,93 @@ function setNativeValue(el, value){
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-// Locate the [vc_row … row_title="<title>" …] … matching [/vc_row] span.
-// Counts only outer vc_row tags — [vc_row_inner]/[/vc_row_inner] are ignored by
-// the token patterns, so nested inner rows (dual promo) are handled correctly.
-function findPromoRowRange(content, rowTitle){
-  const openTag = /\[vc_row\b[^\]]*\]/g; // \b excludes [vc_row_inner
-  let m, startIdx = -1;
-  const needle = 'row_title="' + rowTitle + '"';
-  while ((m = openTag.exec(content))) {
-    if (m[0].indexOf(needle) !== -1) { startIdx = m.index; break; }
-  }
-  if (startIdx < 0) return null;
+// ---- field locators ----------------------------------------------------
 
-  const tokenRe = /\[vc_row\b[^\]]*\]|\[\/vc_row\]/g;
-  tokenRe.lastIndex = startIdx;
-  let depth = 0, endIdx = -1, t;
-  while ((t = tokenRe.exec(content))) {
-    if (t[0].charAt(1) === '/') { depth--; if (depth === 0) { endIdx = tokenRe.lastIndex; break; } }
-    else depth++;
-  }
-  if (endIdx < 0) return null;
-  return { start: startIdx, end: endIdx };
+// The text inputs/textarea under a metabox whose heading or a label matches re.
+function fieldsNearLabel(re){
+  const out = [];
+  // 1) <label for="…"> whose text matches.
+  document.querySelectorAll('label').forEach(lab => {
+    if (!re.test((lab.textContent || '').trim())) return;
+    let el = lab.htmlFor && document.getElementById(lab.htmlFor);
+    if (!el) el = lab.querySelector('input, textarea, select');
+    if (el && !out.includes(el)) out.push(el);
+  });
+  if (out.length) return out;
+  // 2) a postbox whose heading matches → its inputs.
+  document.querySelectorAll('.postbox, .components-panel__body, .inside').forEach(box => {
+    const head = box.querySelector('h2, h3, .postbox-header, .components-panel__body-title, button');
+    const label = (head ? head.textContent : '') || '';
+    if (!re.test(label.trim())) return;
+    box.querySelectorAll('input[type="text"], input[type="date"], input[type="datetime-local"], input:not([type]), textarea')
+      .forEach(el => { if (!out.includes(el)) out.push(el); });
+  });
+  return out;
 }
 
+// Convert "12/29/2026 00:00:00" → chosen format the Schedule field likely wants.
+// We try the field's own type: date → YYYY-MM-DD, datetime-local → ...T00:00,
+// otherwise leave the MM/DD/YYYY text as typed.
+function formatForField(el, mdyText){
+  const m = String(mdyText || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]+(\d{1,2}):(\d{2}))?/);
+  if (!m) return mdyText;
+  const p2 = (n) => String(n).padStart(2, '0');
+  const iso = `${m[3]}-${p2(m[1])}-${p2(m[2])}`;
+  const hm = m[4] !== undefined ? `${p2(m[4])}:${p2(m[5])}` : '00:00';
+  const type = (el.getAttribute('type') || '').toLowerCase();
+  if (type === 'date') return iso;
+  if (type === 'datetime-local') return `${iso}T${hm}`;
+  return mdyText;
+}
+
+function tickGroup(name){
+  if (!name) return false;
+  const want = name.trim().toLowerCase();
+  const labels = document.querySelectorAll('[id$="checklist"] label, .categorychecklist label, .components-checkbox-control__label');
+  for (const lab of labels) {
+    if ((lab.textContent || '').trim().toLowerCase() !== want) continue;
+    let cb = lab.querySelector('input[type="checkbox"]');
+    if (!cb && lab.htmlFor) cb = document.getElementById(lab.htmlFor);
+    if (!cb) { const prev = lab.previousElementSibling; if (prev && prev.type === 'checkbox') cb = prev; }
+    if (cb) { if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); cb.dispatchEvent(new Event('click', { bubbles: true })); } return true; }
+  }
+  return false;
+}
+
+// ---- main ---------------------------------------------------------------
+
 async function fillPromo(p){
+  const notes = [];
+
+  // Content — the classic editor holds the HTML in #content. If it isn't there
+  // this isn't a classic Promo editor, so bail before touching anything.
   const ta = document.getElementById('content');
   if (!ta) return { ok: false, error: 'no-content' };
+
+  // Title (standard WP post title input).
+  const titleEl = document.getElementById('title');
+  if (p.label && titleEl) setNativeValue(titleEl, p.label);
+  else if (p.label) notes.push('Title (paste the label manually)');
 
   const wrap = document.getElementById('wp-content-wrap');
   const wasVisual = wrap && wrap.classList.contains('tmce-active');
   const canSwitch = !!(window.switchEditors && window.switchEditors.go);
-
-  // Get the raw shortcode source into the textarea.
   if (wasVisual && canSwitch) { try { window.switchEditors.go('content', 'html'); } catch {} await sleep(250); }
-
-  const current = ta.value || '';
-  const range = findPromoRowRange(current, p.rowTitle);
-  if (!range) {
-    if (wasVisual && canSwitch) { try { window.switchEditors.go('content', 'tmce'); } catch {} }
-    return { ok: false, error: 'row-not-found' };
-  }
-
-  const next = current.slice(0, range.start) + p.newRow + current.slice(range.end);
-  setNativeValue(ta, next);
-
-  // Load the change back into TinyMCE / return to Visual as it was.
+  setNativeValue(ta, p.html);
   if (wasVisual && canSwitch) { await sleep(150); try { window.switchEditors.go('content', 'tmce'); } catch {} }
   else if (window.tinymce && window.tinymce.get && window.tinymce.get('content')) { try { window.tinymce.get('content').load(); } catch {} }
 
-  toast(`Promo row replaced (${p.rowTitle}). Review, then click Update.`);
-  return { ok: true, status: { replaced: p.rowTitle, bytes: p.newRow.length } };
+  // Promo group (taxonomy term).
+  if (p.group && !tickGroup(p.group)) notes.push(`Promo group "${p.group}"`);
+
+  // Schedule Starts / Ends (best-effort by label).
+  const startEls = fieldsNearLabel(/^\s*start/i);
+  const endEls = fieldsNearLabel(/^\s*end/i);
+  if (p.start) { if (startEls[0]) setNativeValue(startEls[0], formatForField(startEls[0], p.start)); else notes.push(`Schedule Starts: ${p.start}`); }
+  if (p.end)   { if (endEls[0])   setNativeValue(endEls[0],   formatForField(endEls[0], p.end));     else notes.push(`Schedule Ends: ${p.end}`); }
+
+  toast('Promo filled. Review the fields, then Publish.' + (notes.length ? ' Some need setting by hand — see the panel.' : ''));
+  return { ok: true, notes };
 }
 
 // Small confirmation toast on the WP page.
