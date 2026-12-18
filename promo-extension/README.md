@@ -23,7 +23,7 @@ Independent of the RRM Training / Blog / Video helpers (distinct message type `R
    - The output stays locked (Copy / Fill disabled) until the required fields are present and any typed date is valid; the panel lists what's missing.
 4. Either:
    - **Copy** the HTML and paste it into the Promo's content box in **Code** view, **or**
-   - with the Promo editor tab active, click **Fill**. It sets the Title, pastes the HTML into `#content` (switching to Code view and back), ticks the Promo group, and tries to set the Schedule. Anything it couldn't set (e.g. an unrecognized Schedule field) is reported in the panel as **"set by hand"** with the value to use.
+   - with the Promo editor tab active, click **Fill**. It sets the Title, pastes the HTML into `#content` (switching to Code view and back), ticks the Promo group, sets the Schedule, and sets **"When the promo is not running" → Show nothing** for both "Before it starts" and "After it ends" (the RRM/SCMM default). Anything it couldn't set (e.g. an unrecognized Schedule field) is reported in the panel as **"set by hand"** with the value to use.
 5. Review everything, set anything flagged, **Publish**, then **Clear Cache** on the promo row (the site uses Breeze cache).
 
 The group's shortcode already sits on the page, so a published promo appears automatically during its scheduled window — no page edit.

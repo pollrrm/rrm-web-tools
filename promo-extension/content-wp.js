@@ -69,6 +69,33 @@ function formatForField(el, mdyText){
   return mdyText;
 }
 
+// The metabox (.postbox) whose heading matches re, or null.
+function headingBox(re){
+  const heads = document.querySelectorAll('h2, h3, .postbox-header, .hndle');
+  for (const h of heads) { if (re.test((h.textContent || '').trim())) return h.closest('.postbox') || h.parentElement || document; }
+  return null;
+}
+
+// The visible label text for a radio/checkbox (for=, wrapping <label>, or the
+// text node right after it).
+function controlLabel(el){
+  if (el.id) { for (const l of document.querySelectorAll('label')) if (l.htmlFor === el.id) return (l.textContent || '').trim(); }
+  const w = el.closest && el.closest('label'); if (w) return (w.textContent || '').trim();
+  const nx = el.nextSibling; if (nx && nx.textContent) return nx.textContent.trim();
+  return '';
+}
+
+// Select every radio in scope whose label matches labelRe. Returns the count.
+function pickRadios(scope, labelRe){
+  let n = 0;
+  scope.querySelectorAll('input[type="radio"]').forEach(r => {
+    if (!labelRe.test(controlLabel(r))) return;
+    if (!r.checked) { r.checked = true; r.dispatchEvent(new Event('click', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }
+    n++;
+  });
+  return n;
+}
+
 function tickGroup(name){
   if (!name) return false;
   const want = name.trim().toLowerCase();
@@ -114,6 +141,11 @@ async function fillPromo(p){
   const endEls = fieldsNearLabel(/^\s*end/i);
   if (p.start) { if (startEls[0]) setNativeValue(startEls[0], formatForField(startEls[0], p.start)); else notes.push(`Schedule Starts: ${p.start}`); }
   if (p.end)   { if (endEls[0])   setNativeValue(endEls[0],   formatForField(endEls[0], p.end));     else notes.push(`Schedule Ends: ${p.end}`); }
+
+  // "When the promo is not running" — RRM/SCMM default is Show nothing in both
+  // the "Before it starts" and "After it ends" sections (two radios).
+  const notRunning = headingBox(/when the promo is not running/i) || document;
+  if (pickRadios(notRunning, /^show nothing$/i) < 2) notes.push('"When the promo is not running" → set both to Show nothing');
 
   toast('Promo filled. Review the fields, then Publish.' + (notes.length ? ' Some need setting by hand — see the panel.' : ''));
   return { ok: true, notes };
