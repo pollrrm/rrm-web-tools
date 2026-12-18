@@ -19,10 +19,13 @@
 
 // Convenience default: the speaker banner reused on recent RRM workshop promos.
 // Visible and editable — change it per promo (or clear it) before building.
-const DEFAULT_IMG = 'https://www.ringringmarketing.com/wp-content/uploads/2026/12/website-banner-speaker-Image.jpg'; // Media item 9501336
-
-const DEFAULT_IMG_W = '500';
-const DEFAULT_IMG_H = '514';
+// Default solo speaker banner per site (already in each site's Media Library).
+// Prefilled and editable; the panel swaps it to match the active tab's site
+// unless you've typed your own URL.
+const SITE_IMAGES = {
+  rrm:  { img: 'https://www.ringringmarketing.com/wp-content/uploads/2026/12/website-banner-speaker-Image.jpg', w: '500', h: '514' },       // RRM media item 9501336
+  scmm: { img: 'https://www.seniorcaremarketingmax.com/wp-content/uploads/2026/12/website-banner-speaker-Image.webp', w: '500', h: '514' }
+};
 const DEFAULT_EYEBROW = 'Next Workshop · Free Event';
 const DEFAULT_GROUP = 'Home workshop';
 
@@ -63,7 +66,7 @@ function buildSolo(v){
 ${eyebrow}<h3 class="wsp-solo__title">${esc(v.title)}</h3>
 <p class="wsp-date">${dateInner}</p>
 <p class="wsp-solo__text">${esc(v.desc)}</p>
-<p class="wsp-solo__cta"><a class="wsp-btn wsp-btn--solo" href="${link}" target="_blank" rel="noopener noreferrer">${esc(v.cta)}<span class="rrmw-sr"> (opens in a new tab)</span></a></p>
+<p class="wsp-solo__cta"><a class="wsp-btn wsp-btn--solo" href="${link}" target="_blank" rel="noopener noreferrer">${esc(v.cta)}</a></p>
 </div>
 <figure class="wsp-solo__photo">
 <p class="wsp-pic"><a href="${link}" target="_blank" rel="noopener noreferrer" aria-hidden="true" tabindex="-1"><img src="${attrUrl(v.img)}" alt="" ${wh}/></a></p>${figcap}
@@ -80,7 +83,7 @@ function buildDual(v){
     const l = attrUrl(link);
     return `<div class="wsp-dual__item">
 <p class="wsp-dual__img"><a href="${l}" target="_blank" rel="noopener noreferrer" aria-hidden="true" tabindex="-1"><img src="${attrUrl(img)}" alt="" /></a></p>
-<p class="wsp-dual__cta"><a class="wsp-btn wsp-btn--dual" href="${l}" target="_blank" rel="noopener noreferrer">${esc(cta)}<span class="rrmw-sr"> (opens in a new tab)</span></a></p>
+<p class="wsp-dual__cta"><a class="wsp-btn wsp-btn--dual" href="${l}" target="_blank" rel="noopener noreferrer">${esc(cta)}</a></p>
 </div>`;
   };
   return `<article class="wsp-dual">
@@ -273,9 +276,118 @@ function laParts(date){
 }
 function laDateMDY(date){ const o = laParts(date); return `${o.month}/${o.day}/${o.year}`; }
 
+// ============================================================================
+// Pasted-image upload (same mechanism as the Training helper, but the uploaded
+// URL goes into the promo <img src> instead of becoming a featured image).
+// ============================================================================
+const PIC_MAX_WIDTH = 1600;        // px
+const PIC_MAX_BYTES = 900 * 1024;  // stays under the host's ~1 MB upload cap
+
+function slugify(s){
+  return String(s || 'promo').toLowerCase().normalize('NFKD')
+    .replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 60) || 'promo';
+}
+
+// Makes the pasted image web-ready: ≤1600px wide and ≤~900 KB. A JPEG/WebP that
+// already fits is kept as-is; anything else (Outlook copies come as big PNGs) is
+// re-encoded as JPEG on white. Returns { dataUrl, filename, width, height, bytes, note }.
+async function preparePicture(file, baseName){
+  const bmp = await createImageBitmap(file);
+  const srcW = bmp.width, srcH = bmp.height;
+  const keepOriginal = /^image\/(jpeg|webp)$/.test(file.type) && srcW <= PIC_MAX_WIDTH && file.size <= PIC_MAX_BYTES;
+  let blob, ext, w = srcW, h = srcH, note = '';
+  if (keepOriginal) {
+    blob = file; ext = file.type === 'image/webp' ? 'webp' : 'jpg';
+  } else {
+    if (srcW > PIC_MAX_WIDTH) { w = PIC_MAX_WIDTH; h = Math.round(srcH * (PIC_MAX_WIDTH / srcW)); }
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(bmp, 0, 0, w, h);
+    for (let q = 0.85; ; q = Math.round((q - 0.05) * 100) / 100) {
+      blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: q });
+      if (blob.size <= PIC_MAX_BYTES || q <= 0.5) break;
+    }
+    ext = 'jpg'; note = `optimized from ${srcW}×${srcH}`;
+  }
+  if (bmp.close) bmp.close();
+  const dataUrl = await new Promise((resolve, reject) => {
+    const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => reject(fr.error); fr.readAsDataURL(blob);
+  });
+  return { dataUrl, filename: `${baseName}.${ext}`, width: w, height: h, bytes: blob.size, note };
+}
+
+// Upload via the WP tab's own media uploader (MAIN world) and return the
+// attachment's URL. Caches by host+filename+bytes so re-pasting the same image
+// doesn't add a duplicate.
+async function uploadImage(tab, pic){
+  const run = async (func, args) => {
+    const [f] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func, args });
+    return f && f.result;
+  };
+  let key = '';
+  try {
+    const host = new URL(tab.url).hostname.replace(/^www\./, '');
+    key = `rrm_promo_pic:${host}:${pic.filename}:${pic.bytes}`;
+    const cached = (await chrome.storage.local.get(key))[key];
+    if (cached && cached.url) return { ok: true, url: cached.url, width: cached.width, height: cached.height, reused: true };
+  } catch {}
+  const up = await run(rrmPromoUpload, [pic.dataUrl, pic.filename]);
+  if (!up || !up.ok) return { ok: false, error: (up && up.error) || 'upload failed' };
+  const out = { ok: true, url: up.url, width: up.width || pic.width, height: up.height || pic.height, id: up.id };
+  if (!out.url) return { ok: false, error: 'uploaded but no URL came back — set the image URL by hand' };
+  try { if (key) await chrome.storage.local.set({ [key]: { url: out.url, width: out.width, height: out.height, id: up.id, ts: Date.now() } }); } catch {}
+  return out;
+}
+
+// Runs in the WP tab's MAIN world (serialized by chrome.scripting — self-contained).
+async function rrmPromoUpload(dataUrl, filename){
+  try {
+    const s = window._wpPluploadSettings;
+    if (!s || !s.defaults || !s.defaults.multipart_params) return { ok: false, error: 'WP media uploader not ready on this page' };
+    const uploadUrl = s.defaults.url || window.ajaxurl;
+    const params = Object.assign({}, s.defaults.multipart_params);
+    if (!params.action) params.action = 'upload-attachment';
+    const blob = await (await fetch(dataUrl)).blob();
+    const doUpload = () => {
+      const fd = new FormData();
+      for (const k in params) fd.append(k, params[k]);
+      fd.append('name', filename);
+      fd.append('async-upload', blob, filename);
+      return fetch(uploadUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
+    };
+    let resp; const maxAttempts = 4;
+    for (let a = 1; a <= maxAttempts; a++) {
+      resp = await doUpload();
+      if (resp.status !== 429 && resp.status !== 503) break;
+      if (a === maxAttempts) break;
+      let waitMs = 3000 * a;
+      const ra = resp.headers.get('retry-after');
+      if (ra) { const n = parseInt(ra, 10); if (Number.isFinite(n)) waitMs = Math.min(Math.max(n, 1) * 1000, 20000); }
+      await new Promise(r => setTimeout(r, waitMs));
+    }
+    const text = await resp.text();
+    let json;
+    try { json = JSON.parse(text); }
+    catch (e) {
+      if (resp.status === 429 || resp.status === 503) return { ok: false, error: `server rate-limited the upload (HTTP ${resp.status}) — wait a minute and paste again` };
+      if (resp.status === 413) return { ok: false, error: 'picture too large for the server (HTTP 413)' };
+      return { ok: false, error: `upload returned HTTP ${resp.status} — still logged in?` };
+    }
+    if (!json || !json.success || !json.data || !json.data.id) {
+      const d = json && json.data;
+      return { ok: false, error: `upload rejected: ${(d && (d.message || JSON.stringify(d))) || 'unknown error'}` };
+    }
+    const d = json.data;
+    const url = d.url || (d.sizes && d.sizes.full && d.sizes.full.url) || '';
+    return { ok: true, id: d.id, url, width: d.width, height: d.height };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
 // Expose the pure pieces for the jsdom tests (harmless in the extension).
 if (typeof window !== 'undefined') {
-  window.__rrmPromo = { parseEmail, buildSolo, buildDual, datelineToIso, parseDateRange, dtDigits, esc, attrUrl };
+  window.__rrmPromo = { parseEmail, buildSolo, buildDual, datelineToIso, parseDateRange, dtDigits, esc, attrUrl, SITE_IMAGES, slugify };
 }
 
 // ============================================================================
@@ -312,6 +424,16 @@ function initPanel(){
     if (v) return v;
     const t = (kind === 'single' ? $('s_title').value : $('d_headline').value).trim();
     return t.length > 70 ? t.slice(0, 67).trim() + '…' : t;
+  }
+
+  // Keep the image a known per-site default (so switching RRM↔SCMM tabs updates
+  // it) but never clobber a URL you typed yourself.
+  function isDefaultImg(url){ return url === '' || Object.keys(SITE_IMAGES).some(k => SITE_IMAGES[k].img === url); }
+  function applySiteImage(key, force){
+    const d = SITE_IMAGES[key]; if (!d) return;
+    if (!force && !isDefaultImg($('s_img').value.trim())) return;
+    $('s_img').value = d.img; $('s_imgw').value = d.w; $('s_imgh').value = d.h;
+    refreshOutput();
   }
 
   // ---- validation ----
@@ -371,6 +493,7 @@ function initPanel(){
       tabStatus.className = 'status-line ok';
       scopeEl.textContent = matched.s.chip;
       setCanFill(true);
+      applySiteImage(matched.s.key, false);
     } else {
       tabStatus.textContent = 'Open a Promo in the editor (Add New or Edit) on RRM or SCMM to enable Fill.';
       tabStatus.className = 'status-line warn';
@@ -399,6 +522,86 @@ function initPanel(){
     if (tab) switchKind(tab.dataset.kind);
   });
   document.addEventListener('input', (e) => { if (e.target.matches('input, textarea')) refreshOutput(); });
+
+  // ---- pasted-image zones ----
+  function matchSite(urlStr){ try { const u = new URL(urlStr); for (const s of SITES) if (s.hostRe.test(u.hostname) && s.pathRe.test(u.pathname)) return s; } catch {} return null; }
+
+  // The Promo editor tab — the active one if it's an editor, else any open
+  // RRM/SCMM editor tab. Lets you paste images without the editor being focused.
+  async function findPromoTab(){
+    try {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (active && active.url && matchSite(active.url)) return active;
+      const all = await chrome.tabs.query({});
+      return all.find(t => t && t.url && matchSite(t.url)) || null;
+    } catch { return null; }
+  }
+
+  function attachPicZone(zone){
+    const hint = zone.querySelector('.pic-hint');
+    const preview = zone.querySelector('.pic-preview');
+    const img = preview.querySelector('img');
+    const info = preview.querySelector('.pic-info');
+    const uploadBtn = preview.querySelector('.pic-upload');
+    const status = zone.querySelector('.pic-status');
+    const setStatus = (t, cls) => { status.textContent = t; status.className = 'pic-status' + (cls ? ' ' + cls : ''); };
+    const resetUploadBtn = () => { uploadBtn.disabled = false; uploadBtn.textContent = 'Upload to Media Library'; };
+    const showPreview = (p) => {
+      if (!p) { preview.hidden = true; hint.hidden = false; img.removeAttribute('src'); return; }
+      img.src = p.dataUrl;
+      info.textContent = `${p.filename} · ${p.width}×${p.height} · ${Math.round(p.bytes / 1024)} KB` + (p.note ? ` (${p.note})` : '');
+      preview.hidden = false; hint.hidden = true;
+    };
+    // Explicit, per-image: nothing is uploaded until the user clicks Upload.
+    const uploadNow = async () => {
+      const pic = zone._pending; if (!pic || zone._uploading) return;
+      const tab = await findPromoTab();
+      if (!tab) { setStatus('Open a Promo editor (Add New) on RRM or SCMM, then click Upload.', 'warn'); return; }
+      zone._uploading = true; uploadBtn.disabled = true; uploadBtn.textContent = 'Uploading…';
+      setStatus('Uploading to the Media Library…', '');
+      try {
+        const res = await uploadImage(tab, pic);
+        if (!res.ok) { setStatus('Upload failed — ' + res.error, 'warn'); resetUploadBtn(); return; }
+        $(zone.dataset.img).value = res.url;
+        if (zone.dataset.w && res.width) $(zone.dataset.w).value = res.width;
+        if (zone.dataset.h && res.height) $(zone.dataset.h).value = res.height;
+        zone._pending = null;
+        uploadBtn.textContent = 'Uploaded ✓';
+        setStatus('Uploaded ✓ — URL set' + (res.reused ? ' (reused an earlier upload)' : ''), 'ok');
+        refreshOutput();
+      } finally { zone._uploading = false; }
+    };
+    const take = async (file) => {
+      if (!file || !/^image\//.test(file.type)) { setStatus('That isn\'t an image — right-click the picture → Copy image.', 'warn'); return; }
+      setStatus('Preparing picture…', '');
+      try {
+        const titleish = kind === 'single' ? $('s_title').value : $('d_headline').value;
+        const base = slugify(labelValue() || titleish) + '-' + (zone.dataset.base || 'promo');
+        zone._pending = await preparePicture(file, base);
+        showPreview(zone._pending); resetUploadBtn();
+        setStatus('Ready — check it’s the right image, then click Upload.', '');
+      } catch (e) { console.warn('[RRM Promo Helper] picture prepare failed:', e); setStatus('Could not read that image — try copying it again.', 'warn'); }
+    };
+    uploadBtn.addEventListener('click', uploadNow);
+    zone.addEventListener('click', (e) => { if (!e.target.closest('button')) zone.focus(); });
+    zone.handlePaste = (e) => {
+      const items = e.clipboardData ? [...e.clipboardData.items] : [];
+      const item = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
+      e.preventDefault();
+      if (item) take(item.getAsFile());
+      else setStatus('No picture on the clipboard — right-click the image → Copy image, then paste here.', 'warn');
+    };
+    zone.addEventListener('paste', (e) => zone.handlePaste(e));
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('drag'); const file = e.dataTransfer && [...e.dataTransfer.files].find(f => /^image\//.test(f.type)); take(file); });
+    preview.querySelector('.pic-remove').addEventListener('click', () => { zone._pending = null; resetUploadBtn(); setStatus('', ''); showPreview(null); });
+  }
+  document.querySelectorAll('.pic-zone').forEach(attachPicZone);
+  document.addEventListener('paste', (e) => {
+    const zone = document.activeElement && document.activeElement.closest && document.activeElement.closest('.pic-zone');
+    if (zone && zone.handlePaste) zone.handlePaste(e);
+  });
 
   $('parseBtn').addEventListener('click', () => {
     errMsg.textContent = '';
@@ -495,9 +698,7 @@ function initPanel(){
   $('p_group').value = DEFAULT_GROUP;
   $('s_eyebrow').value = DEFAULT_EYEBROW;
   $('d_eyebrow').value = DEFAULT_EYEBROW;
-  $('s_img').value = DEFAULT_IMG;
-  $('s_imgw').value = DEFAULT_IMG_W;
-  $('s_imgh').value = DEFAULT_IMG_H;
+  applySiteImage('rrm', true); // seed; refreshTabStatus swaps to the active site
   (function(){
     const d = laDateMDY(new Date());
     if (!$('f_start').value) $('f_start').value = `${d} 00:00:00`;

@@ -84,6 +84,26 @@
     border-top-color: #0f1115; border-radius: 50%; animation: spin .9s linear infinite; vertical-align: -1px; margin-right: 6px;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Pasted-image zone */
+  .pic-zone { background: #0f1115; border: 1px dashed #3a4150; border-radius: 6px; padding: 8px; margin: 10px 0 2px; font-size: 11px; color: #b8bdc8; cursor: pointer; }
+  .pic-zone:focus { outline: none; border-color: #eab308; border-style: solid; }
+  .pic-zone:focus .pic-hint { color: #fde047; }
+  .pic-zone.drag { border-color: #eab308; background: #1d1a0c; }
+  .pic-zone kbd { background: #2a2f3a; border-radius: 3px; padding: 0 4px; font-family: inherit; font-size: 10px; }
+  .pic-preview img { display: block; width: 100%; max-height: 140px; object-fit: contain; border-radius: 4px; background: #181b22; }
+  .pic-info { color: #8a93a3; font-size: 10px; margin-top: 4px; word-break: break-all; }
+  button.pic-remove { width: auto; margin-top: 4px; padding: 2px 8px; font-size: 10px; background: #2a2f3a; color: #b8bdc8; font-weight: 600; }
+  button.pic-remove:hover { background: #353b48; color: #fff; }
+  .pic-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .pic-actions button { margin-top: 0; }
+  button.pic-upload { width: auto; padding: 3px 10px; font-size: 10px; font-weight: 700; background: #38bdf8; color: #0f1115; }
+  button.pic-upload:hover { background: #1ea3df; }
+  button.pic-upload:disabled { background: #10281c; color: #6cd17b; cursor: default; }
+  .pic-status:empty { display: none; }
+  .pic-status { margin-top: 4px; font-size: 10px; color: #8a93a3; }
+  .pic-status.ok { color: #6cd17b; }
+  .pic-status.warn { color: #ffb04d; }
 </style>
 </head>
 <body>
@@ -171,6 +191,11 @@
         <input type="number" id="s_imgh" placeholder="514">
       </div>
     </div>
+    <div class="pic-zone" tabindex="0" role="button" data-img="s_img" data-w="s_imgw" data-h="s_imgh" data-base="promo" aria-label="Paste or drop a custom solo image">
+      <div class="pic-hint">🖼 <strong>Or paste a custom image:</strong> click here, then <kbd>Ctrl</kbd>+<kbd>V</kbd> (or drop a file). You preview it first, then click <strong>Upload</strong> — nothing goes to the Media Library until you do.</div>
+      <div class="pic-preview" hidden><img alt=""><div class="pic-info"></div><div class="pic-actions"><button class="pic-upload" type="button">Upload to Media Library</button><button class="pic-remove" type="button">Remove</button></div></div>
+      <div class="pic-status"></div>
+    </div>
     <label>Eyebrow <span class="hint">(small line above the title)</span></label>
     <input type="text" id="s_eyebrow" placeholder="Next Workshop · Free Event">
   </div>
@@ -191,6 +216,11 @@
       <input type="url" id="d1_link" placeholder="https://get.ringringmarketing.com/…">
       <label>Image URL</label>
       <input type="url" id="d1_img" placeholder="https://…/image-1.webp">
+      <div class="pic-zone" tabindex="0" role="button" data-img="d1_img" data-base="promo-left" aria-label="Paste or drop the left image">
+        <div class="pic-hint">🖼 Or paste the left image: <kbd>Ctrl</kbd>+<kbd>V</kbd> here (or drop a file)</div>
+        <div class="pic-preview" hidden><img alt=""><div class="pic-info"></div><div class="pic-actions"><button class="pic-upload" type="button">Upload to Media Library</button><button class="pic-remove" type="button">Remove</button></div></div>
+        <div class="pic-status"></div>
+      </div>
     </div>
     <div class="colbox">
       <p class="col-title">Right workshop</p>
@@ -200,6 +230,11 @@
       <input type="url" id="d2_link" placeholder="https://cem.ringringmarketing.com/…">
       <label>Image URL</label>
       <input type="url" id="d2_img" placeholder="https://…/image-2.webp">
+      <div class="pic-zone" tabindex="0" role="button" data-img="d2_img" data-base="promo-right" aria-label="Paste or drop the right image">
+        <div class="pic-hint">🖼 Or paste the right image: <kbd>Ctrl</kbd>+<kbd>V</kbd> here (or drop a file)</div>
+        <div class="pic-preview" hidden><img alt=""><div class="pic-info"></div><div class="pic-actions"><button class="pic-upload" type="button">Upload to Media Library</button><button class="pic-remove" type="button">Remove</button></div></div>
+        <div class="pic-status"></div>
+      </div>
     </div>
   </div>
 </div>

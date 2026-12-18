@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "RRM Promo Helper",
-  "version": "0.2.1",
-  "description": "Side-panel helper for the RRM & SCMM Promo Scheduler plugin. Paste the promo email → parse → get the house wsp-solo / wsp-dual HTML to copy, or auto-fill a new Promo post (Title, Content, Promo group, Schedule, and 'When not running' → Show nothing). Independent of the RRM Training / Blog / Video helpers.",
-  "permissions": ["storage", "sidePanel", "tabs"],
+  "version": "0.3.3",
+  "description": "Side-panel helper for the RRM & SCMM Promo Scheduler plugin. Paste the promo email → parse → get the house wsp-solo / wsp-dual HTML to copy, or auto-fill a new Promo post (Title, Content, Promo group, Schedule, and 'When not running' → Show nothing). Paste an image to upload it to the Media Library and drop its URL into the promo. Independent of the RRM Training / Blog / Video helpers.",
+  "permissions": ["storage", "sidePanel", "tabs", "scripting"],
   "host_permissions": [
     "https://www.ringringmarketing.com/*",
     "https://ringringmarketing.com/*",

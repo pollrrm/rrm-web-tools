@@ -19,7 +19,8 @@ Independent of the RRM Training / Blog / Video helpers (distinct message type `R
 3. Review the fields:
    - **Staff label** → the post Title (not shown on the site). Blank = taken from the promo title.
    - **Promo group** (default *Home workshop*), **Schedule Starts / Ends** (Pacific; leave blank to start immediately / never auto-expire).
-   - Solo: Title, Date line, **Event date/time** (the machine `<time datetime>` — best-effort parse, confirm it), Description, CTA, Link, **Image URL** (the image must already be in the Media Library), width/height, speaker name, eyebrow.
+   - Solo: Title, Date line, **Event date/time** (the machine `<time datetime>` — best-effort parse, confirm it), Description, CTA, Link, **Image URL**, width/height, speaker name, eyebrow. The Image URL is prefilled with the active site's default speaker banner (RRM `.jpg` / SCMM `.webp`) and tracks the tab's site unless you type your own.
+   - **Custom image (optional):** to use a different image, paste it (click the box, <kbd>Ctrl</kbd>+<kbd>V</kbd>) or drop a file into the paste box under the URL field. It's optimized (≤1600px / ≤900 KB JPEG) and **previewed first** — nothing goes to the Media Library until you click **Upload to Media Library** on that image (so a wrong paste just gets **Remove**d, never uploaded). On upload, its URL (and size) drop into the promo; no need to upload in WP first. Dual promos have a paste box + Upload button per side. Upload just needs a **Promo editor open in some tab** (RRM/SCMM `post.php`/`post-new.php`) — it doesn't have to be the focused tab. Needs the `scripting` permission (added v0.3.0).
    - The output stays locked (Copy / Fill disabled) until the required fields are present and any typed date is valid; the panel lists what's missing.
 4. Either:
    - **Copy** the HTML and paste it into the Promo's content box in **Code** view, **or**
@@ -45,7 +46,7 @@ Template is **Solo** unless the email says "Dual" (or carries two links). Everyt
 
 ## How the output is built
 
-- **House markup.** Solo = `<article class="wsp-solo">` (eyebrow, h3 title, `<time>` date line, text, `wsp-btn--solo` CTA, speaker figure). Dual = `<article class="wsp-dual">` with two `wsp-dual__item`s. The CTA and the (duplicate) image link open in a new tab with a screen-reader "(opens in a new tab)" note; the image link is `aria-hidden`. Ampersands in URLs are written `&amp;`.
+- **House markup.** Solo = `<article class="wsp-solo">` (eyebrow, h3 title, `<time>` date line, text, `wsp-btn--solo` CTA, speaker figure). Dual = `<article class="wsp-dual">` with two `wsp-dual__item`s. The CTA and the (duplicate) image link open in a new tab (`target="_blank"` + `rel="noopener noreferrer"`); the theme adds the "(opens in a new tab)" screen-reader note itself, so the generated code doesn't include an `rrmw-sr` span. The image link is `aria-hidden`. Ampersands in URLs are written `&amp;`.
 - **Event `<time datetime>`** (solo) is a best-effort parse of the date line (month/day/time + a zone guess — Eastern → `-05:00`) shown as an editable field; confirm it before publishing.
 
 ## Files
@@ -55,7 +56,9 @@ Template is **Solo** unless the email says "Dual" (or carries two links). Everyt
 | `manifest.json` | MV3 config — side panel, host permissions, content script on `post.php` + `post-new.php` |
 | `background.js` | Opens the side panel on toolbar click |
 | `sidepanel.html` / `sidepanel.js` | The UI: parse → editable fields → build `wsp-solo`/`wsp-dual` HTML → copy / fill |
-| `content-wp.js` | On the Promo editor: fills Title, Content, Promo group, and best-effort Schedule |
+| `content-wp.js` | On the Promo editor: fills Title, Content, Promo group, Schedule, and "When not running" → Show nothing |
+
+Image upload reuses the Training helper's proven path: `preparePicture()` optimizes the image, then a MAIN-world `rrmPromoUpload()` posts it through WP's own media uploader (`_wpPluploadSettings`) on the active Promo tab and returns the attachment URL (no featured-image set). Uploads are cached per `host:filename:bytes` so re-pasting the same image doesn't duplicate it.
 
 ## Status / notes
 
